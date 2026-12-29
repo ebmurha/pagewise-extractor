@@ -1,5 +1,7 @@
 # Environment and Provider Setup
 
+This guide covers the published `pagewise-pdf-extractor` v0.3.0 release. See the [document API](API.md) for the `pagewise-extract` development build.
+
 This package separates Python installation from external OCR tooling. Text-native extraction only needs Python dependencies. OCR and fallback paths need local binaries.
 
 ## Install Python Package

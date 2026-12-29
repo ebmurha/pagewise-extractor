@@ -1,46 +1,15 @@
-# Contributing
+# Contributing to Pagewise Extract
 
-Thanks for helping maintain `pagewise-pdf-extractor`.
+Install the project and run the unit tests from your checkout.
 
-## Development Setup
-
-```powershell
+```sh
 python -m pip install -e .
+python -m unittest discover -s tests
+pagewise-extract --help
 ```
 
-Validate the package:
+The optional compatibility tests for the published PDF-to-Markdown behavior use PyMuPDF and NumPy. Use an isolated environment when installing these test dependencies.
 
-```powershell
-python -m unittest discover -s tests -p "test_*.py"
-python -c "from pagewise_pdf_extractor import ExtractionConfig, process_pdf, validate_environment; print('ok')"
-pagewise-pdf-extractor --help
-```
+Code lives in `src/pagewise_extract/`, providers under `src/pagewise_extract/providers/`, and public tests under `tests/`. Use synthetic fixtures for extraction tests.
 
-Provider-specific checks:
-
-```powershell
-pagewise-pdf-extractor --validate-environment
-pagewise-pdf-extractor --validate-environment --force-ocr
-pagewise-pdf-extractor --validate-environment --force-fallback
-```
-
-## Code Organization
-
-- `src/pagewise_pdf_extractor/`: package code
-- `src/pagewise_pdf_extractor/providers/`: extraction providers
-- `tests/`: unit tests
-- `docs/`: developer and integration documentation
-
-Do not add new root-level executable scripts for extraction paths. Add provider behavior behind the package API and document the configuration.
-
-## Pull Request Expectations
-
-- Keep public API changes intentional and documented.
-- Add or update tests for behavior changes.
-- Update `README.md`, `docs/`, and `CHANGELOG.md` when user-facing behavior changes.
-- Avoid logging full document content.
-- Keep provider dependencies explicit and discoverable through `validate_environment()`.
-
-## Release Changes
-
-Follow [docs/RELEASE.md](docs/RELEASE.md). Consumers should pin immutable tags, not `main`.
+Changes to distribution metadata or the console entry point should also be verified from an installed wheel outside the checkout. See the [packaging guide](docs/PACKAGING.md).

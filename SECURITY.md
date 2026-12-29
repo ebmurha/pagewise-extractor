@@ -4,7 +4,7 @@ This package may process sensitive legal, regulatory, or client PDFs.
 
 ## Supported Versions
 
-The current supported integration release is `v0.1.0`.
+The current published release is `v0.3.0` of `pagewise-pdf-extractor`. This checkout also contains the `pagewise-extract` development build.
 
 ## Reporting Issues
 

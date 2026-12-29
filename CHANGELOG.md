@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev0
+
+- Add document-first native PDF extraction with PDFium, text quality checks, and physical page references.
+- Add the `pagewise_extract` Python API and `pagewise-extract` CLI with versioned JSON results.
+- Support explicitly selected provider entry points, registered Python adapters, and bounded JSON command adapters.
+- Package the development build as `pagewise-extract`. The published `pagewise-pdf-extractor` releases remain available.
+
 ## v0.3.0 - 2026-06-08
 
 ### Added

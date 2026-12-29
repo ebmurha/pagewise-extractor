@@ -16,7 +16,7 @@ labels: bug
 ## Validation Output
 
 ```text
-pagewise-pdf-extractor --validate-environment
+pagewise-extract doctor
 ```
 
 ## Steps to Reproduce

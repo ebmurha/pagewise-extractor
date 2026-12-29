@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import time
@@ -11,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import ExtractionConfig
+from .document import compute_sha256
 from .environment import validate_environment
 from .exceptions import (
     ConfigurationError,
@@ -148,17 +148,6 @@ def process_pdf(
         config_hash=config_hash,
         config_used=config,
     )
-
-
-def compute_sha256(file_path: Path, chunk_size: int = 1024 * 1024) -> str:
-    digest = hashlib.sha256()
-    with file_path.open("rb") as file_obj:
-        while True:
-            chunk = file_obj.read(chunk_size)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def get_total_pages(pdf_path: Path) -> int:

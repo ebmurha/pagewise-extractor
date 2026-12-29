@@ -1,0 +1,117 @@
+"""Configuration for PDF extraction."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Mapping
+
+from .exceptions import ConfigurationError, UnsupportedCapabilityError
+
+IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}")
+MIME_TYPE = re.compile(r"[a-z0-9][a-z0-9.+_-]{0,63}/[a-z0-9][a-z0-9.+_-]{0,63}")
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractOptions:
+    provider: str = "pdfium"
+    ocr: str = "never"
+    pagewise: bool = False
+    source_type: str | None = None
+    capabilities: tuple[str, ...] = ("text",)
+    min_text_chars: int = 50
+    max_input_bytes: int = 64 * 1024 * 1024
+    max_pdf_pages: int = 1000
+    native_timeout: float = 120
+    provider_config: Mapping[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_profile(cls, profile: Mapping[str, Any], **overrides: Any) -> ExtractOptions:
+        """Apply explicit overrides to a caller-selected profile."""
+        if not isinstance(profile, Mapping):
+            raise ConfigurationError("An extraction profile must be an object.")
+        try:
+            options = cls(**(dict(profile) | overrides))
+        except TypeError:
+            raise ConfigurationError("The extraction profile contains an unknown option.") from None
+        options.validate()
+        return options
+
+    def validate(self) -> None:
+        if not isinstance(self.provider, str) or not IDENTIFIER.fullmatch(self.provider):
+            raise ConfigurationError("Specify a valid provider ID.")
+        if self.ocr in ("auto", "always"):
+            raise UnsupportedCapabilityError("OCR is unavailable. Use ocr='never'.")
+        if self.ocr != "never":
+            raise ConfigurationError("OCR policy must be never, auto, or always.")
+        if type(self.pagewise) is not bool:
+            raise ConfigurationError("pagewise must be a boolean.")
+        if self.source_type is not None and (
+            not isinstance(self.source_type, str) or not MIME_TYPE.fullmatch(self.source_type)
+        ):
+            raise ConfigurationError("source_type must be a MIME type.")
+        if not isinstance(self.capabilities, (tuple, list)) or not self.capabilities or any(
+            not isinstance(item, str) or not IDENTIFIER.fullmatch(item) for item in self.capabilities
+        ) or len(set(self.capabilities)) != len(self.capabilities):
+            raise ConfigurationError("Provide distinct capability identifiers.")
+        for name in ("min_text_chars", "max_input_bytes", "max_pdf_pages"):
+            value = getattr(self, name)
+            if type(value) is not int or value < (0 if name == "min_text_chars" else 1):
+                raise ConfigurationError(f"Invalid extraction limit: {name}.")
+        if type(self.native_timeout) not in (int, float) or not 0 < self.native_timeout <= 1e9:
+            raise ConfigurationError("native_timeout must be a finite positive number of seconds.")
+        if not isinstance(self.provider_config, Mapping):
+            raise ConfigurationError("provider_config must be a mapping.")
+
+
+@dataclass(slots=True)
+class ExtractionConfig:
+    text_provider: str = "pymupdf"
+    ocr_provider: str = "marker"
+    fallback_provider: str | None = "ollama"
+    fallback_enabled: bool = True
+    force_ocr: bool = False
+    force_fallback: bool = False
+    min_text_chars: int = 50
+    min_ocr_chars: int = 20
+    validate_text_quality: bool = True
+    prefer_visual_tables: bool = True
+    detect_two_up: bool = True
+    marker_render_dpi: int = 350
+    output_format: str = "markdown"
+    marker_model_cache_dir: Path | None = None
+    ollama_model: str = "deepseek-ocr"
+    ollama_endpoint: str | None = None
+    ollama_prompt: str = "<|grounding|>Convert the document to markdown."
+    render_dpi: int = 200
+    fail_fast: bool = False
+    resume: bool = True
+    separate_runs: bool = False
+
+    @classmethod
+    def from_env(cls) -> "ExtractionConfig":
+        cache_dir = os.environ.get("MODEL_CACHE_DIR")
+        endpoint = os.environ.get("OLLAMA_ENDPOINT")
+        return cls(
+            marker_model_cache_dir=Path(cache_dir).expanduser() if cache_dir else None,
+            ollama_endpoint=endpoint or None,
+            ollama_model=os.environ.get("OLLAMA_MODEL", "deepseek-ocr"),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        for key, value in list(data.items()):
+            if isinstance(value, Path):
+                data[key] = str(value)
+        return data
+
+    def model_dump(self) -> dict[str, Any]:
+        return self.to_dict()
+
+    def hash(self) -> str:
+        payload = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()

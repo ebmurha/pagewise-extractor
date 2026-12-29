@@ -18,9 +18,25 @@ class ProviderAttempt:
     duration_seconds: float | None = None
     error: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    version: str | None = None
+    page_number: int | None = None
+    reasons: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        for key in ("version", "page_number", "reasons"):
+            if not data[key]:
+                del data[key]
+        return data
+
+    def document_dict(self) -> dict[str, Any]:
+        return {
+            "provider": self.provider,
+            "version": self.version,
+            "status": self.status,
+            "page_number": self.page_number,
+            "reasons": list(self.reasons),
+        }
 
     def model_dump(self) -> dict[str, Any]:
         return self.to_dict()
@@ -74,9 +90,52 @@ class LayoutArtifact:
 class ProviderResult:
     text: str
     status: str
-    characters: int
+    characters: int = 0
     metadata: dict[str, Any] = field(default_factory=dict)
     layout_artifacts: list[LayoutArtifact] = field(default_factory=list)
+    contract_version: str = "1"
+    page_refs: list[PageReference] = field(default_factory=list)
+    warnings: list[Diagnostic] = field(default_factory=list)
+    errors: list[Diagnostic] = field(default_factory=list)
+    used_capabilities: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Diagnostic:
+    code: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class PageReference:
+    page_number: int
+    start: int
+    end: int
+    status: str
+    reasons: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class DocumentResult:
+    source_sha256: str
+    source_type: str
+    status: str
+    text: str
+    page_refs: list[PageReference]
+    attempts: list[ProviderAttempt]
+    warnings: list[Diagnostic]
+    errors: list[Diagnostic]
+    requested_capabilities: list[str]
+    used_capabilities: list[str]
+    pages: list[dict[str, Any]] | None = None
+    schema_version: str = field(default="1", init=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["attempts"] = [attempt.document_dict() for attempt in self.attempts]
+        if self.pages is None:
+            del data["pages"]
+        return data
 
 
 @dataclass(slots=True)

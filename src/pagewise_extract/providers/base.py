@@ -4,10 +4,44 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable, Protocol
 
-from ..config import ExtractionConfig
+from ..config import ExtractionConfig, ExtractOptions
 from ..models import LayoutArtifact, ProviderCapability, ProviderResult
+
+CONTRACT_VERSION = "1"
+PDF_MIME_TYPE = "application/pdf"
+_PDF_SIGNATURE = re.compile(rb"(?m)^%PDF-[0-9]\.[0-9]")
+
+
+def has_pdf_header(content: bytes) -> bool:
+    return bool(_PDF_SIGNATURE.search(content[:1024]))
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderRequest:
+    content: bytes
+    source_sha256: str
+    source_type: str
+    capabilities: tuple[str, ...]
+    options: ExtractOptions
+    report_page: Callable[[int, int, str], None] | None = None
+
+
+class Provider(Protocol):
+    """Versioned interface shared by local and installed adapters."""
+
+    id: str
+    version: str
+    contract_version: str
+    input_types: tuple[str, ...]
+    capabilities: tuple[str, ...]
+
+    def validate(self, options: ExtractOptions) -> ProviderCapability: ...
+
+    def extract(self, request: ProviderRequest) -> ProviderResult: ...
 
 
 class PageExtractor(ABC):

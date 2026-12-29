@@ -1,4 +1,4 @@
-"""Typed exceptions raised by pagewise-pdf-extractor."""
+"""Typed exceptions raised by Pagewise Extract."""
 
 
 class ExtractionError(RuntimeError):
@@ -14,7 +14,11 @@ class DependencyMissingError(ExtractionError):
 
 
 class ProviderError(ExtractionError):
-    """A provider failed while extracting a page."""
+    """A provider failed or returned an invalid result."""
+
+
+class UnsupportedCapabilityError(ProviderError):
+    """The selected provider cannot fulfill the requested capability."""
 
 
 class PageExtractionError(ExtractionError):

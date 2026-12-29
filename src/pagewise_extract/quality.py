@@ -26,9 +26,9 @@ def assess_embedded_text(
     *,
     min_chars: int,
     fonts: list[tuple] | None = None,
-    table_count: int = 0,
-    suspicious_spacing_ratio: float = 0.0,
-    suspicious_spacing_pairs: int = 0,
+    table_count: int | None = 0,
+    suspicious_spacing_ratio: float | None = 0.0,
+    suspicious_spacing_pairs: int | None = 0,
     prefer_visual_tables: bool = True,
 ) -> TextQuality:
     stripped = text.strip()
@@ -75,10 +75,10 @@ def assess_embedded_text(
     if symbol_ratio > 0.35:
         reasons.append("excessive_symbol_noise")
         score -= 0.5
-    if suspicious_spacing_pairs >= 8 and suspicious_spacing_ratio > 0.12:
+    if (suspicious_spacing_pairs or 0) >= 8 and (suspicious_spacing_ratio or 0) > 0.12:
         reasons.append("abnormal_word_spacing")
         score -= 0.7
-    if prefer_visual_tables and (table_count > 0 or (table_like_lines >= 3 and table_like_ratio >= 0.12)):
+    if prefer_visual_tables and ((table_count or 0) > 0 or (table_like_lines >= 3 and table_like_ratio >= 0.12)):
         reasons.append("table_layout_requires_visual_extraction")
         score -= 0.7
 
@@ -88,11 +88,13 @@ def assess_embedded_text(
         "non_printable_ratio": round(non_printable_ratio, 4),
         "encoded_glyph_ratio": round(encoded_glyph_ratio, 4),
         "symbol_ratio": round(symbol_ratio, 4),
-        "type3_fonts": type3_fonts,
+        "type3_fonts": type3_fonts if fonts is not None else None,
         "table_count": table_count,
         "table_like_lines": table_like_lines,
         "table_like_ratio": round(table_like_ratio, 4),
-        "suspicious_spacing_ratio": round(suspicious_spacing_ratio, 4),
+        "suspicious_spacing_ratio": (
+            round(suspicious_spacing_ratio, 4) if suspicious_spacing_ratio is not None else None
+        ),
         "suspicious_spacing_pairs": suspicious_spacing_pairs,
     }
     return TextQuality(not reasons, score, reasons, metrics)

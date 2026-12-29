@@ -6,17 +6,17 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pagewise_pdf_extractor import ExtractionConfig
-from pagewise_pdf_extractor.markdown import write_page_markdown
-from pagewise_pdf_extractor.models import LayoutArtifact
-from pagewise_pdf_extractor.preprocessing import PreparedOCRPage
-from pagewise_pdf_extractor.providers.marker_ocr import (
+from pagewise_extract.config import ExtractionConfig
+from pagewise_extract.markdown import write_page_markdown
+from pagewise_extract.models import LayoutArtifact
+from pagewise_extract.preprocessing import PreparedOCRPage
+from pagewise_extract.providers.marker_ocr import (
     PAGE_BREAK,
     MarkerOCRExtractor,
     _ProcessResult,
     _logical_page_headings,
 )
-from pagewise_pdf_extractor.quality import assess_embedded_text
+from pagewise_extract.quality import assess_embedded_text
 
 
 class EmbeddedTextQualityTests(unittest.TestCase):
@@ -78,7 +78,7 @@ class OCRPreprocessingTests(unittest.TestCase):
             raise unittest.SkipTest(f"visual preprocessing dependencies unavailable: {exc}")
 
     def test_supplied_two_up_sample_splits_every_physical_page(self):
-        from pagewise_pdf_extractor.preprocessing import prepare_page_for_ocr
+        from pagewise_extract.preprocessing import prepare_page_for_ocr
 
         sample = Path(__file__).resolve().parents[1] / "local-docs" / "samples" / "two-up-pdf-sample.pdf"
         if not sample.exists():
@@ -97,7 +97,7 @@ class OCRPreprocessingTests(unittest.TestCase):
                 self.assertEqual([a.metadata["logical_index"] for a in prepared.artifacts], [1, 2])
 
     def test_supplied_two_up_sample_splits_at_production_dpi(self):
-        from pagewise_pdf_extractor.preprocessing import prepare_page_for_ocr
+        from pagewise_extract.preprocessing import prepare_page_for_ocr
 
         sample = Path(__file__).resolve().parents[1] / "local-docs" / "samples" / "two-up-pdf-sample.pdf"
         if not sample.exists():
@@ -115,7 +115,7 @@ class OCRPreprocessingTests(unittest.TestCase):
         self.assertGreater(prepared.split_confidence, 0.8)
 
     def test_supplied_distiller_sample_is_not_split(self):
-        from pagewise_pdf_extractor.preprocessing import prepare_page_for_ocr
+        from pagewise_extract.preprocessing import prepare_page_for_ocr
 
         sample = Path(__file__).resolve().parents[1] / "local-docs" / "samples" / "incorrect-pdf-from-word.pdf"
         if not sample.exists():
@@ -158,10 +158,10 @@ class OCRPreprocessingTests(unittest.TestCase):
             return _ProcessResult(0, "ok")
 
         with patch(
-            "pagewise_pdf_extractor.providers.marker_ocr.prepare_page_for_ocr",
+            "pagewise_extract.providers.marker_ocr.prepare_page_for_ocr",
             return_value=prepared,
         ), patch(
-            "pagewise_pdf_extractor.providers.marker_ocr._run_streamed",
+            "pagewise_extract.providers.marker_ocr._run_streamed",
             side_effect=fake_run,
         ):
             result = MarkerOCRExtractor().extract_page(

@@ -1,5 +1,7 @@
 # Integration Guide
 
+This guide covers the published `pagewise-pdf-extractor` v0.3.0 release. See the [document API](API.md) for the `pagewise-extract` development build.
+
 This document describes how applications can consume the package.
 
 ## Dependency Declaration

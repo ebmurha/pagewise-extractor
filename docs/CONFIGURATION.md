@@ -1,5 +1,7 @@
 # Configuration Reference
 
+This guide covers the published `pagewise-pdf-extractor` v0.3.0 release. See the [document API](API.md) for the `pagewise-extract` development build.
+
 `ExtractionConfig` controls provider routing, quality thresholds, fallback behavior, output isolation, and resume behavior.
 
 ## Provider Selection

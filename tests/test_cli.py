@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pagewise_pdf_extractor.cli import main
+from pagewise_extract.legacy_cli import main
 
 
 class CliTests(unittest.TestCase):
