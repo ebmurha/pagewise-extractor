@@ -227,6 +227,8 @@ def _normalized_refs(
             type(value) is not int for value in (ref.page_number, ref.start, ref.end)
         ) or not (previous_page < ref.page_number <= max_pages and previous_end <= ref.start <= ref.end <= len(text)):
             raise ProviderError("The provider returned invalid page numbers or text offsets.")
+        if ref.page_number != previous_page + 1:
+            raise ProviderError("PDF page references must be consecutive from page 1. Use empty spans for unresolved pages.")
         start = ref.start - bisect_left(removed, ref.start)
         end = ref.end - bisect_left(removed, ref.end)
         gap = normalized[output[-1].end if output else 0:start]

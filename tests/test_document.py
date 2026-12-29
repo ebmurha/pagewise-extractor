@@ -152,6 +152,34 @@ class LocalAdapter:
 
 
 class ProviderTests(unittest.TestCase):
+    def test_pdf_provider_must_account_for_each_known_physical_page(self):
+        class PDFAdapter(LocalAdapter):
+            input_types = ("application/pdf",)
+
+            def extract(self, request):
+                return supplied
+
+        source = synthetic_pdf(("First", False), ("Second", False), ("Third", False))
+        options = ExtractOptions(provider="local", pagewise=True)
+        adapter = PDFAdapter()
+        with patch("pypdfium2.PdfDocument", side_effect=AssertionError("unexpected PDF open")):
+            for first, second in [(1, 3), (2, 3)]:
+                supplied = ProviderResult("First\n\nThird", "ok", page_refs=[
+                    PageReference(first, 0, 5, "ok"), PageReference(second, 7, 12, "ok"),
+                ])
+                with self.subTest(pages=(first, second)), self.assertRaisesRegex(ProviderError, "consecutive"):
+                    extract(source, options=options, providers={"local": adapter})
+            supplied = ProviderResult("First\n\n\n\nThird", "partial_failure", page_refs=[
+                PageReference(1, 0, 5, "ok"), PageReference(2, 7, 7, "quality_unresolved"),
+                PageReference(3, 9, 14, "ok"),
+            ])
+            result = extract(source, options=options, providers={"local": adapter})
+            self.assertEqual(result.status, "partial_failure")
+            self.assertEqual([p["text"] for p in result.pages], ["First", "", "Third"])
+            supplied.status = "ok"
+            with self.assertRaisesRegex(ProviderError, "inconsistent"):
+                extract(source, options=options, providers={"local": adapter})
+
     def test_local_and_precomputed_result_without_pdf_open(self):
         with patch("pypdfium2.PdfDocument", side_effect=AssertionError("unexpected PDF open")):
             registered = LocalAdapter()
@@ -238,6 +266,26 @@ class ProviderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("PAGEWISE_TEST_INSTALLED"), "requires the installed core and adapter wheels")
 class InstalledWheelTests(unittest.TestCase):
+    def test_installed_cli_json_isolated_from_provider_stdout(self):
+        command = shutil.which("pagewise-extract")
+        self.assertIsNotNone(command)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "example.txt"
+            argv = [command, "extract", str(path), "--provider", "wheel-example", "--format", "json"]
+            env = dict(os.environ, PAGEWISE_TEST_PROVIDER_OUTPUT="1")
+            for text, exit_code in [("example text", 0), ("provider failure", 4)]:
+                with self.subTest(exit_code=exit_code):
+                    path.write_text(text, encoding="utf-8")
+                    response = subprocess.run(argv, cwd=directory, capture_output=True, text=True, env=env, timeout=10)
+                    self.assertEqual(response.returncode, exit_code, response.stderr)
+                    data = json.loads(response.stdout)
+                    self.assertEqual(data["schema_version"], "1")
+                    if exit_code == 0:
+                        self.assertEqual(data["text"], text)
+                        self.assertIn("provider=wheel-example outcome=ok", response.stderr)
+                    else:
+                        self.assertEqual(data["errors"][0]["code"], "provider_failed")
+
     def test_installed_artifact_and_independent_entry_point(self):
         self.assertTrue(Path(pagewise_extract.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()))
         distribution = importlib.metadata.distribution("pagewise-extract")

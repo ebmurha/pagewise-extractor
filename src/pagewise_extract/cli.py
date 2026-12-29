@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import sys
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from .config import ExtractOptions
@@ -86,6 +86,26 @@ def _error(code: str, message: str, exit_code: int, json_mode: bool) -> int:
     return exit_code
 
 
+@contextmanager
+def _quiet_provider_output():
+    stdout = sys.stdout
+    stdout.flush()
+    with open(os.devnull, "w", encoding="utf-8") as sink, os.fdopen(os.dup(1), "wb") as saved:
+        os.set_inheritable(saved.fileno(), False)
+        inheritable = os.get_inheritable(1)
+        os.dup2(sink.fileno(), 1, inheritable=inheritable)
+        try:
+            # The Pagewise logger retains stderr. Suppress adapter writes to stdout,
+            # including writes through the descriptor and inherited child stdout.
+            with redirect_stdout(sink), redirect_stderr(sink):
+                yield
+        finally:
+            try:
+                stdout.flush()
+            finally:
+                os.dup2(saved.fileno(), 1, inheritable=inheritable)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     json_mode = _json_requested(argv)
@@ -102,8 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.addHandler(logging.StreamHandler(sys.stderr))
         options = _options(args)
         if json_mode:
-            # The logger already owns stderr. Suppress incidental Python output from adapters.
-            with open(os.devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink), redirect_stderr(sink):
+            with _quiet_provider_output():
                 result = extract(args.path, options=options, logger=logger)
         else:
             result = extract(args.path, options=options, logger=logger)
