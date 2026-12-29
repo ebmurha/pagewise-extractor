@@ -35,7 +35,7 @@ NOTICE = "Avis reçu. Référence R-414 et date du dépôt au guichet de la mair
 ENTRYPOINT_MODULE = "pagewise_example_provider"
 
 
-def synthetic_pdf(*pages, raster=None, hidden_text_pages=()):
+def synthetic_pdf(*pages, raster=None, hidden_text_pages=(), prefix=b""):
     """Create a small WinAnsi PDF with optional image-only or image-backed pages."""
     width, height, pixels = raster or (2, 2, b"\x15\x99\x99\x15")
     compressed = zlib.compress(pixels)
@@ -60,7 +60,7 @@ def synthetic_pdf(*pages, raster=None, hidden_text_pages=()):
             b"/Contents %d 0 R >>" % (len(objects) + 2),
             b"<< /Length %d >>\nstream\n" % len(data) + data + b"endstream",
         ])
-    document = bytearray(b"%PDF-1.4\n")
+    document = bytearray(prefix + b"%PDF-1.4\n")
     offsets = [0]
     for number, obj in enumerate(objects, start=1):
         offsets.append(len(document))
@@ -74,6 +74,11 @@ def synthetic_pdf(*pages, raster=None, hidden_text_pages=()):
 
 
 class NativeDocumentTests(unittest.TestCase):
+    def test_pdf_header_after_leading_bytes(self):
+        document = synthetic_pdf(("Avis reçu", False), prefix=b"% leading comment\n")
+        result = extract(document)
+        self.assertEqual((result.source_type, result.text), ("application/pdf", "Avis reçu"))
+
     def test_real_pdf_inputs_and_one_open_without_rendering(self):
         import pypdfium2
 
@@ -155,6 +160,17 @@ class LocalAdapter:
 
 
 class ProviderTests(unittest.TestCase):
+    def test_positional_provider_config_reaches_registered_adapter(self):
+        configuration = {"uppercase": True}
+        options = ExtractOptions(
+            "local", "never", False, "text/plain", ("text",), 50, 64 * 1024 * 1024, 1000, 120, configuration,
+        )
+        adapter = LocalAdapter()
+        with patch.object(adapter, "validate", wraps=adapter.validate) as validate:
+            result = extract(b"notice", options=options, providers={"local": adapter})
+        self.assertIs(validate.call_args.args[0].provider_config, configuration)
+        self.assertEqual(result.text, "NOTICE")
+
     def test_pdf_provider_must_account_for_each_known_physical_page(self):
         class PDFAdapter(LocalAdapter):
             input_types = ("application/pdf",)

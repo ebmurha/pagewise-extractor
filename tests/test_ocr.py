@@ -21,6 +21,13 @@ from test_document import NOTICE, synthetic_pdf
 
 
 class OCRContractTests(unittest.TestCase):
+    def test_named_ocr_options_override_profile_defaults(self):
+        options = ExtractOptions.from_profile(
+            {"ocr": "auto", "language": "en", "ocr_model": "pp-ocrv6-medium"},
+            ocr="always", language="fr",
+        )
+        self.assertEqual((options.ocr, options.language, options.ocr_model), ("always", "fr", "pp-ocrv6-medium"))
+
     def test_enabled_ocr_preflights_even_for_native_text(self):
         source = synthetic_pdf((NOTICE, False))
         with patch.object(rapidocr, "check_runtime", side_effect=DependencyMissingError("Install the OCR extra.")):
@@ -59,6 +66,30 @@ class OCRContractTests(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("PIL"), "requires the OCR image dependency")
 class OCRRoutingTests(unittest.TestCase):
+    def test_png_signature_wins_over_pdf_header_in_metadata(self):
+        from PIL import Image, PngImagePlugin
+
+        metadata = PngImagePlugin.PngInfo()
+        metadata.add_text("Comment", "Conversion notes\n%PDF-1.7\nPNG preview")
+        encoded = io.BytesIO()
+        with Image.new("RGB", (20, 20), "white") as image:
+            image.save(encoded, format="PNG", pnginfo=metadata)
+        source = encoded.getvalue()
+        self.assertIn(b"\n%PDF-1.7\n", source[:1024])
+        outcome = rapidocr.Recognition("École", "ok", confidence=0.95, invoked=True)
+        with patch.object(rapidocr.RapidOCRProvider, "validate", return_value=ProviderCapability("rapidocr", True)), \
+                patch.object(rapidocr.RapidOCRProvider, "recognize", return_value=outcome) as recognize, \
+                patch("pypdfium2.PdfDocument", side_effect=AssertionError("unexpected PDF open")) as open_pdf:
+            for source_type in (None, "image/png"):
+                with self.subTest(source_type=source_type):
+                    result = extract(source, options=ExtractOptions(ocr="auto", source_type=source_type))
+                    self.assertEqual((result.source_type, result.source_sha256, result.page_refs),
+                                     ("image/png", hashlib.sha256(source).hexdigest(), []))
+                    self.assertEqual((result.status, result.text, result.attempts[0].provider),
+                                     ("ok", "École", "rapidocr"))
+            open_pdf.assert_not_called()
+            self.assertEqual(recognize.call_count, 2)
+
     def test_mixed_routes_only_unresolved_pages_and_keeps_partial_status(self):
         source = synthetic_pdf((NOTICE, False), ("2", True), ("", False), ("Avis reçu", False))
         options = ExtractOptions(ocr="auto", pagewise=True)

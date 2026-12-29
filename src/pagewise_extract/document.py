@@ -104,12 +104,12 @@ def _read_source(source: str | os.PathLike[str] | bytes | BinaryIO, limit: int) 
 
 
 def _source_type(source, content: bytes, declared: str | None) -> str:
-    if has_pdf_header(content):
+    detected = next((mime for signature, mime in _IMAGE_SIGNATURES if content.startswith(signature)), None)
+    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        detected = "image/webp"
+    # Image metadata can contain a PDF header line. Prefer the leading signature.
+    if detected is None and has_pdf_header(content):
         detected = PDF_MIME_TYPE
-    else:
-        detected = next((mime for signature, mime in _IMAGE_SIGNATURES if content.startswith(signature)), None)
-        if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
-            detected = "image/webp"
     if declared and detected and declared != detected:
         raise InvalidInputError("The declared source_type conflicts with the input signature.")
     if declared or detected:

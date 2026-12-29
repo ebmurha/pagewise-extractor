@@ -28,6 +28,7 @@ class ExtractOptions:
     max_input_bytes: int = 64 * 1024 * 1024
     max_pdf_pages: int = 1000
     native_timeout: float = 120
+    provider_config: Mapping[str, Any] = field(default_factory=dict)
     ocr_provider: str = "rapidocr"
     language: str = "en"
     ocr_model: str = "pp-ocrv6-small"
@@ -36,7 +37,6 @@ class ExtractOptions:
     max_image_pixels: int = 16_000_000
     ocr_timeout: float = 120
     min_ocr_confidence: float = 0.5
-    provider_config: Mapping[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_profile(cls, profile: Mapping[str, Any], **overrides: Any) -> ExtractOptions:
