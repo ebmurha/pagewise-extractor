@@ -13,6 +13,7 @@ from ..models import LayoutArtifact, ProviderCapability, ProviderResult
 
 CONTRACT_VERSION = "1"
 PDF_MIME_TYPE = "application/pdf"
+OCR_IMAGE_TYPES = ("image/jpeg", "image/png")
 _PDF_SIGNATURE = re.compile(rb"(?m)^%PDF-[0-9]\.[0-9]")
 
 
@@ -27,7 +28,7 @@ class ProviderRequest:
     source_type: str
     capabilities: tuple[str, ...]
     options: ExtractOptions
-    report_page: Callable[[int, int, str], None] | None = None
+    report_page: Callable[..., None] | None = None
 
 
 class Provider(Protocol):

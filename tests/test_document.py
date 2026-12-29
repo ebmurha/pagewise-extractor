@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -34,21 +35,25 @@ NOTICE = "Avis reçu. Référence R-414 et date du dépôt au guichet de la mair
 ENTRYPOINT_MODULE = "pagewise_example_provider"
 
 
-def synthetic_pdf(*pages):
+def synthetic_pdf(*pages, raster=None, hidden_text_pages=()):
     """Create a small WinAnsi PDF with optional image-only or image-backed pages."""
+    width, height, pixels = raster or (2, 2, b"\x15\x99\x99\x15")
+    compressed = zlib.compress(pixels)
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Count %d /Kids [%s] >>" % (
             len(pages), b" ".join(b"%d 0 R" % (5 + 2 * i) for i in range(len(pages)))
         ),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-        b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray "
-        b"/BitsPerComponent 8 /Length 4 >>\nstream\n\x15\x99\x99\x15\nendstream",
+        b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray "
+        b"/BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream"
+        % (width, height, len(compressed), compressed),
     ]
-    for text, image in pages:
+    for page_number, (text, image) in enumerate(pages, start=1):
         data = b"q 420 0 0 540 20 80 cm /Im0 Do Q\n" if image else b""
         if text:
-            data += b"BT /F1 12 Tf 40 40 Td (" + text.encode("cp1252") + b") Tj ET\n"
+            rendering = b"3 Tr " if page_number in hidden_text_pages else b""
+            data += b"BT " + rendering + b"/F1 12 Tf 40 40 Td (" + text.encode("cp1252") + b") Tj ET\n"
         objects.extend([
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 700] "
             b"/Resources << /Font << /F1 3 0 R >> /XObject << /Im0 4 0 R >> >> "
@@ -123,8 +128,6 @@ class NativeDocumentTests(unittest.TestCase):
         for invalid in (b"", b"%PDF-1.7\ninvalid", io.StringIO("text")):
             with self.subTest(invalid=type(invalid)), self.assertRaises(InvalidInputError):
                 extract(invalid)
-        with self.assertRaises(UnsupportedCapabilityError):
-            extract(content, options=ExtractOptions(ocr="auto"))
         with self.assertRaises(ConfigurationError):
             extract(content, options=ExtractOptions(native_timeout=float("inf")))
         with patch("pagewise_extract.providers.pdfium.time.monotonic", side_effect=[0, 0, 121, 121]):
@@ -292,7 +295,8 @@ class InstalledWheelTests(unittest.TestCase):
         self.assertTrue(all("pagewise_pdf_extractor" not in str(file) for file in distribution.files))
         self.assertEqual([ep.name for ep in distribution.entry_points if ep.group == "console_scripts"],
                          ["pagewise-extract"])
-        self.assertEqual(distribution.requires, ["pypdfium2==5.13.0"])
+        self.assertEqual([requirement for requirement in distribution.requires if "extra ==" not in requirement],
+                         ["pypdfium2==5.13.0"])
         self.assertNotIn(ENTRYPOINT_MODULE, sys.modules)
         self.assertEqual(extract(synthetic_pdf(("Avis reçu", False))).text, "Avis reçu")
         self.assertNotIn(ENTRYPOINT_MODULE, sys.modules)
@@ -320,7 +324,7 @@ class InstalledWheelTests(unittest.TestCase):
             self.assertIn("page 2/3", partial.stderr)
             self.assertNotIn("R-414", partial.stderr)
             for extra, exit_code, error_code in [
-                (["--ocr", "auto"], 4, "unsupported_capability"),
+                (["--ocr", "auto", "--model-cache", str(root / "unprepared")], 4, "dependency_missing"),
                 (["--provider", "missing"], 4, "dependency_missing"),
                 (["--provider"], 2, "invalid_arguments"),
             ]:

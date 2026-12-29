@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev1
+
+- Add opt-in CPU OCR for PDFs and standalone JPEG and PNG images.
+- Prepare and verify PP-OCRv6 Small or Medium models explicitly with the CLI.
+- Report the OCR policy, actual provider attempts and line confidence evidence in document results.
+
 ## 1.0.0.dev0
 
 - Add document-first native PDF extraction with PDFium, text quality checks, and physical page references.

@@ -14,6 +14,7 @@ from .exceptions import ConfigurationError, UnsupportedCapabilityError
 
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}")
 MIME_TYPE = re.compile(r"[a-z0-9][a-z0-9.+_-]{0,63}/[a-z0-9][a-z0-9.+_-]{0,63}")
+OCR_MODELS = ("pp-ocrv6-small", "pp-ocrv6-medium")
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +28,14 @@ class ExtractOptions:
     max_input_bytes: int = 64 * 1024 * 1024
     max_pdf_pages: int = 1000
     native_timeout: float = 120
+    ocr_provider: str = "rapidocr"
+    language: str = "en"
+    ocr_model: str = "pp-ocrv6-small"
+    model_cache: str | Path | None = None
+    render_dpi: int = 200
+    max_image_pixels: int = 16_000_000
+    ocr_timeout: float = 120
+    min_ocr_confidence: float = 0.5
     provider_config: Mapping[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -44,10 +53,29 @@ class ExtractOptions:
     def validate(self) -> None:
         if not isinstance(self.provider, str) or not IDENTIFIER.fullmatch(self.provider):
             raise ConfigurationError("Specify a valid provider ID.")
-        if self.ocr in ("auto", "always"):
-            raise UnsupportedCapabilityError("OCR is unavailable. Use ocr='never'.")
-        if self.ocr != "never":
+        if self.ocr not in ("never", "auto", "always"):
             raise ConfigurationError("OCR policy must be never, auto, or always.")
+        if self.ocr_provider != "rapidocr":
+            raise UnsupportedCapabilityError("The available local OCR provider is rapidocr.")
+        if self.ocr_model not in OCR_MODELS:
+            raise ConfigurationError("OCR model must be pp-ocrv6-small or pp-ocrv6-medium.")
+        if not isinstance(self.language, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,24}", self.language):
+            raise ConfigurationError("Specify an upstream OCR language code, such as en or fr.")
+        if self.model_cache is not None and (
+            not isinstance(self.model_cache, (str, Path)) or not str(self.model_cache).strip()
+            or "\0" in str(self.model_cache)
+        ):
+            raise ConfigurationError("model_cache must be a local directory path.")
+        for name, minimum, maximum in (
+            ("render_dpi", 72, 600), ("max_image_pixels", 1, 16_000_000),
+        ):
+            value = getattr(self, name)
+            if type(value) is not int or not minimum <= value <= maximum:
+                raise ConfigurationError(f"Invalid OCR limit: {name}.")
+        if type(self.ocr_timeout) not in (int, float) or not 0 < self.ocr_timeout <= 3600:
+            raise ConfigurationError("ocr_timeout must be positive and at most 3600 seconds.")
+        if type(self.min_ocr_confidence) not in (int, float) or not 0 <= self.min_ocr_confidence <= 1:
+            raise ConfigurationError("min_ocr_confidence must be between 0 and 1.")
         if type(self.pagewise) is not bool:
             raise ConfigurationError("pagewise must be a boolean.")
         if self.source_type is not None and (

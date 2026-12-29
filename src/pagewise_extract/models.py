@@ -21,22 +21,28 @@ class ProviderAttempt:
     version: str | None = None
     page_number: int | None = None
     reasons: list[str] = field(default_factory=list)
+    confidence: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         for key in ("version", "page_number", "reasons"):
             if not data[key]:
                 del data[key]
+        if self.confidence is None:
+            del data["confidence"]
         return data
 
     def document_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "provider": self.provider,
             "version": self.version,
             "status": self.status,
             "page_number": self.page_number,
             "reasons": list(self.reasons),
         }
+        if self.confidence is not None:
+            data["confidence"] = self.confidence
+        return data
 
     def model_dump(self) -> dict[str, Any]:
         return self.to_dict()
@@ -98,6 +104,8 @@ class ProviderResult:
     warnings: list[Diagnostic] = field(default_factory=list)
     errors: list[Diagnostic] = field(default_factory=list)
     used_capabilities: tuple[str, ...] | None = None
+    attempts: list[ProviderAttempt] | None = None
+    ocr_used: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +136,7 @@ class DocumentResult:
     requested_capabilities: list[str]
     used_capabilities: list[str]
     pages: list[dict[str, Any]] | None = None
+    ocr: dict[str, Any] | None = None
     schema_version: str = field(default="1", init=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -135,6 +144,8 @@ class DocumentResult:
         data["attempts"] = [attempt.document_dict() for attempt in self.attempts]
         if self.pages is None:
             del data["pages"]
+        if self.ocr is None:
+            del data["ocr"]
         return data
 
 

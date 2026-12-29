@@ -9,6 +9,7 @@ import os
 import re
 import stat
 from bisect import bisect_left
+from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO, Mapping
 
@@ -21,8 +22,8 @@ from .exceptions import (
     UnsupportedCapabilityError,
 )
 from .models import Diagnostic, DocumentResult, PageReference, ProviderAttempt, ProviderResult
-from .providers.base import CONTRACT_VERSION, PDF_MIME_TYPE, Provider, ProviderRequest, has_pdf_header
-from .providers.registry import resolve_provider
+from .providers.base import CONTRACT_VERSION, OCR_IMAGE_TYPES, PDF_MIME_TYPE, Provider, ProviderRequest, has_pdf_header
+from .providers.registry import BUILTIN_PROVIDERS, resolve_provider
 
 _CHUNK_SIZE = 1024 * 1024
 _OUTCOMES = {"ok", "partial_failure", "quality_unresolved"}
@@ -31,6 +32,12 @@ _DIAGNOSTIC_MESSAGES = {
     "native_timeout": "The native extraction time budget was reached.",
     "page_read_failed": "PDFium could not read one or more pages.",
     "unresolved_pages": "One or more pages need a different extraction capability.",
+    "ocr_unresolved": "Local OCR did not produce reliable text.",
+    "ocr_timeout": "The local OCR time budget was reached.",
+    "ocr_execution_failed": "RapidOCR could not process the image.",
+    "ocr_invalid_result": "RapidOCR returned an invalid recognition result.",
+    "ocr_render_limit": "The PDF page exceeds the OCR render pixel limit.",
+    "ocr_render_failed": "PDFium could not render the page for OCR.",
 }
 _IMAGE_SIGNATURES = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -131,25 +138,36 @@ def extract(
     content = _read_source(source, options.max_input_bytes)
     source_type = _source_type(source, content, options.source_type)
     if options.provider == "pdfium" and source_type != PDF_MIME_TYPE:
-        raise InvalidInputError("The default provider requires a PDF. Select a provider for other formats.")
+        if source_type in OCR_IMAGE_TYPES:
+            if options.ocr == "never":
+                raise UnsupportedCapabilityError("Enable OCR with ocr='auto' or ocr='always' for a JPEG or PNG.")
+            options = replace(options, provider=options.ocr_provider)
+        else:
+            raise InvalidInputError("Select a provider that supports this source format.")
+    if options.provider == "rapidocr":
+        if source_type not in OCR_IMAGE_TYPES or options.ocr == "never":
+            raise UnsupportedCapabilityError("Select PDFium for PDFs or enable OCR for a standalone JPEG or PNG.")
+    elif options.provider != "pdfium" and options.ocr != "never":
+        raise UnsupportedCapabilityError("Select PDFium or RapidOCR to use the local OCR policy.")
+    if options.pagewise and source_type != PDF_MIME_TYPE:
+        raise UnsupportedCapabilityError("Physical page grouping requires a PDF source.")
     provider = resolve_provider(options, providers)
     if source_type not in provider.input_types:
         raise InvalidInputError(f"The selected provider does not accept {source_type}.")
     requested = tuple(options.capabilities)
     if not set(requested).issubset(provider.capabilities):
         raise UnsupportedCapabilityError("Select a provider that supports the requested capabilities.")
-    if options.pagewise and source_type != PDF_MIME_TYPE:
-        raise UnsupportedCapabilityError("Physical page grouping requires a PDF source.")
     source_sha256 = compute_sha256(content)
     logger = logger if logger is not None else logging.getLogger(__name__)
     reported = set()
 
-    def report_page(page: int, total: int, status: str) -> None:
+    def report_page(page: int, total: int, status: str, provider_id: str | None = None) -> None:
+        name = provider_id if provider_id in BUILTIN_PROVIDERS else options.provider
         if (type(page) is int and type(total) is int and 1 <= page <= total
                 and isinstance(status, str) and status in _PAGE_OUTCOMES):
             logger.info(
-                "page %d/%d provider=%s outcome=%s", page, total, options.provider, status,
-                extra={"page_number": page, "total_pages": total, "provider_id": options.provider, "outcome": status},
+                "page %d/%d provider=%s outcome=%s", page, total, name, status,
+                extra={"page_number": page, "total_pages": total, "provider_id": name, "outcome": status},
             )
             reported.add(page)
 
@@ -159,7 +177,7 @@ def extract(
     except (ConfigurationError, DependencyMissingError, InvalidInputError, ProviderError) as exc:
         from .providers.command import CommandProvider
 
-        if options.provider == "pdfium" or isinstance(provider, CommandProvider):
+        if options.provider in BUILTIN_PROVIDERS or isinstance(provider, CommandProvider):
             raise
         raise _public_error_type(exc)("The selected provider rejected or failed to process the input.") from None
     except Exception:
@@ -169,6 +187,11 @@ def extract(
         provider_version=provider.version, requested_capabilities=requested, pagewise=options.pagewise,
         max_pdf_pages=options.max_pdf_pages,
     )
+    if options.ocr != "never":
+        result.ocr = {
+            "policy": options.ocr, "provider": options.ocr_provider, "model": options.ocr_model,
+            "language": options.language, "used": output.ocr_used,
+        }
     if result.page_refs:
         for ref in result.page_refs:
             if ref.page_number not in reported:
@@ -209,6 +232,42 @@ def _diagnostics(items: list[Diagnostic]) -> list[Diagnostic]:
     return diagnostics
 
 
+def _valid_reasons(reasons: list[str]) -> bool:
+    return isinstance(reasons, list) and len(reasons) <= 32 and all(
+        isinstance(reason, str) and IDENTIFIER.fullmatch(reason) for reason in reasons
+    )
+
+
+def _attempts(items: list[ProviderAttempt], refs: list[PageReference], status: str) -> list[ProviderAttempt]:
+    if not isinstance(items, list) or not 0 < len(items) <= 2 * max(1, len(refs)):
+        raise ProviderError("The provider returned an invalid attempt list.")
+    normalized, outcomes = [], {}
+    previous_page = 0
+    for item in items:
+        if not isinstance(item, ProviderAttempt) or not all(
+            isinstance(value, str) and IDENTIFIER.fullmatch(value) for value in (item.provider, item.version)
+        ) or not isinstance(item.status, str) or item.status not in _PAGE_OUTCOMES or not _valid_reasons(item.reasons):
+            raise ProviderError("The provider returned invalid attempt metadata.")
+        if refs:
+            if type(item.page_number) is not int or not max(1, previous_page) <= item.page_number <= len(refs):
+                raise ProviderError("The provider returned an invalid attempt page number.")
+            previous_page = item.page_number
+        elif item.page_number is not None:
+            raise ProviderError("A non-PDF attempt cannot identify a physical page.")
+        confidence = item.confidence
+        if confidence is not None and (type(confidence) not in (int, float) or not 0 <= confidence <= 1):
+            raise ProviderError("The provider returned invalid OCR confidence.")
+        outcomes[item.page_number] = item.status
+        normalized.append(ProviderAttempt(
+            item.provider, item.status, version=item.version, page_number=item.page_number,
+            reasons=list(item.reasons), confidence=confidence,
+        ))
+    expected = {ref.page_number: ref.status for ref in refs} if refs else {None: status}
+    if outcomes != expected:
+        raise ProviderError("The provider attempts do not match the final extraction outcomes.")
+    return normalized
+
+
 def _normalized_refs(
     refs: list[PageReference], text: str, source_type: str, max_pages: int
 ) -> tuple[str, list[PageReference]]:
@@ -234,11 +293,7 @@ def _normalized_refs(
         gap = normalized[output[-1].end if output else 0:start]
         if gap != ("\n\n" if output else ""):
             raise ProviderError("Provider text must join physical page spans with two line feeds.")
-        if not isinstance(ref.status, str) or ref.status not in _PAGE_OUTCOMES or not isinstance(
-            ref.reasons, list
-        ) or len(ref.reasons) > 32 or any(
-            not isinstance(reason, str) or not IDENTIFIER.fullmatch(reason) for reason in ref.reasons
-        ):
+        if not isinstance(ref.status, str) or ref.status not in _PAGE_OUTCOMES or not _valid_reasons(ref.reasons):
             raise ProviderError("The provider returned invalid page status or reasons.")
         if (ref.status == "ok" and not normalized[start:end].strip()) or (ref.status != "ok" and start != end):
             raise ProviderError("Provider text does not match the page status.")
@@ -303,6 +358,8 @@ def normalize_result(
                         reasons=list(ref.reasons))
         for ref in refs
     ] if refs else [ProviderAttempt(provider_id, result.status, version=provider_version)]
+    if result.attempts is not None:
+        attempts = _attempts(result.attempts, refs, result.status)
     pages = [
         {"page_number": ref.page_number, "status": ref.status, "reasons": list(ref.reasons),
          "text": text[ref.start:ref.end]}

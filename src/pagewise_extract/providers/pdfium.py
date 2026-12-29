@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 import time
 from contextlib import closing
+from dataclasses import replace
 from importlib.metadata import PackageNotFoundError, version
 from itertools import pairwise
 
 from ..config import ExtractOptions
 from ..exceptions import ConfigurationError, DependencyMissingError, InvalidInputError, ProviderError
-from ..models import Diagnostic, PageReference, ProviderCapability, ProviderResult
+from ..models import Diagnostic, PageReference, ProviderAttempt, ProviderCapability, ProviderResult
 from ..quality import assess_embedded_text
 from .base import CONTRACT_VERSION, PDF_MIME_TYPE, ProviderRequest, has_pdf_header
 
@@ -35,6 +37,9 @@ class PDFiumProvider:
     input_types = (PDF_MIME_TYPE,)
     capabilities = ("text",)
 
+    def __init__(self) -> None:
+        self._ocr = None
+
     @property
     def version(self) -> str:
         try:
@@ -45,6 +50,11 @@ class PDFiumProvider:
     def validate(self, options: ExtractOptions) -> ProviderCapability:
         if options.provider_config:
             raise ConfigurationError("PDFium does not accept provider_config keys.")
+        if options.ocr != "never":
+            from .rapidocr import RapidOCRProvider
+
+            self._ocr = RapidOCRProvider()
+            self._ocr.validate(options)
         return check_pdfium()
 
     def extract(self, request: ProviderRequest) -> ProviderResult:
@@ -55,7 +65,7 @@ class PDFiumProvider:
             raise InvalidInputError("Input is missing a PDF header.")
         deadline = time.monotonic() + request.options.native_timeout
         with _PDFIUM_LOCK:
-            if time.monotonic() >= deadline:
+            if request.options.ocr != "always" and time.monotonic() >= deadline:
                 raise ProviderError("The native extraction time budget was reached.")
             try:
                 document = pdfium.PdfDocument(request.content)
@@ -72,37 +82,101 @@ class PDFiumProvider:
                 return self._read_pages(document, total, request, deadline, pdfium, raw)
 
     def _read_pages(self, document, total, request, deadline, pdfium, raw) -> ProviderResult:
-        texts, refs, errors = [], [], []
+        texts, refs, attempts = [], [], []
+        errors = {}
         warning_codes = set()
         offset = 0
+        ocr_used = False
+        ocr_deadline = time.monotonic() + request.options.ocr_timeout if self._ocr else None
+        native_version = self.version if self._ocr else None
         for number in range(1, total + 1):
-            if time.monotonic() >= deadline:
+            page_attempts = []
+            if not self._ocr and time.monotonic() >= deadline:
                 text, status, reasons = "", "failed", ["native_timeout"]
             else:
                 try:
                     with closing(document[number - 1]) as page:
-                        text, status, reasons = _read_page(page, request.options, pdfium, raw)
-                except (pdfium.PdfiumError, UnicodeError):
+                        text, status, reasons, invoked = self._extract_page(
+                            page, number, request.options, deadline, ocr_deadline, native_version, page_attempts, pdfium, raw
+                        )
+                        ocr_used |= invoked
+                except pdfium.PdfiumError:
                     text, status, reasons = "", "failed", ["page_read_failed"]
-            if status == "failed" and reasons[0] not in {error.code for error in errors}:
-                errors.append(Diagnostic(reasons[0], "Native extraction failed."))
+                    if self._ocr:
+                        page_attempts.append(ProviderAttempt(
+                            self.id, status, version=native_version, page_number=number, reasons=reasons,
+                        ))
+            if status == "failed":
+                errors[reasons[0]] = Diagnostic(reasons[0], "A PDF page could not be extracted.")
             if status == "quality_unresolved":
                 warning_codes.add("unresolved_pages")
             refs.append(PageReference(number, offset, offset + len(text), status, reasons))
             texts.append(text)
             offset += len(text) + 2
             if request.report_page is not None:
-                request.report_page(number, total, status)
+                if page_attempts:
+                    for attempt in page_attempts:
+                        request.report_page(number, total, attempt.status, attempt.provider)
+                else:
+                    request.report_page(number, total, status)
+            attempts.extend(page_attempts)
         usable = any(texts)
         if not usable and errors:
-            if any(error.code == "native_timeout" for error in errors):
+            if "ocr_timeout" in errors:
+                raise ProviderError("The local OCR time budget was reached.")
+            if "native_timeout" in errors:
                 raise ProviderError("The native extraction time budget was reached.")
+            if any(code.startswith("ocr_") for code in errors):
+                from .rapidocr import OCR_ERRORS
+
+                raise ProviderError(OCR_ERRORS[next(code for code in errors if code.startswith("ocr_"))])
             raise ProviderError("PDFium could not read the document's pages.")
         status = "ok" if usable else "quality_unresolved"
         if usable and (warning_codes or errors):
             status = "partial_failure"
         warnings = [Diagnostic(code, "Some PDF pages need another provider.") for code in sorted(warning_codes)]
-        return ProviderResult("\n\n".join(texts), status, page_refs=refs, warnings=warnings, errors=errors)
+        return ProviderResult(
+            "\n\n".join(texts), status, page_refs=refs, warnings=warnings,
+            errors=list(errors.values()), attempts=attempts if self._ocr else None, ocr_used=ocr_used,
+        )
+
+    def _extract_page(
+        self, page, number, options, deadline, ocr_deadline, native_version, attempts, pdfium, raw
+    ):
+        if options.ocr != "always":
+            if self._ocr and time.monotonic() >= deadline:
+                text, status, reasons = "", "failed", ["native_timeout"]
+            else:
+                try:
+                    text, status, reasons = _read_page(page, options, pdfium, raw)
+                except (pdfium.PdfiumError, UnicodeError):
+                    text, status, reasons = "", "failed", ["page_read_failed"]
+            if self._ocr:
+                attempts.append(ProviderAttempt(
+                    self.id, status, version=native_version, page_number=number, reasons=reasons,
+                ))
+            if not self._ocr or status in ("ok", "blank"):
+                return text, status, reasons, False
+
+        from .rapidocr import Recognition
+
+        if time.monotonic() >= ocr_deadline:
+            outcome = Recognition("", "failed", ("ocr_timeout",))
+        else:
+            try:
+                width, height = page.get_size()
+                scale = options.render_dpi / 72
+                if math.ceil(width * scale) * math.ceil(height * scale) > options.max_image_pixels:
+                    outcome = Recognition("", "failed", ("ocr_render_limit",))
+                else:
+                    with closing(page.render(scale=scale)) as bitmap, bitmap.to_pil() as image:
+                        outcome = self._ocr.recognize(image, options, ocr_deadline)
+            except (pdfium.PdfiumError, ValueError, OverflowError):
+                outcome = Recognition("", "failed", ("ocr_render_failed",))
+        if outcome.status == "ok" and _PAGE_NUMBER.fullmatch(outcome.text):
+            outcome = replace(outcome, text="", status="quality_unresolved", reasons=("ocr_page_number_only",))
+        attempts.append(outcome.attempt(number))
+        return outcome.text, outcome.status, list(outcome.reasons), outcome.invoked
 
 
 def _read_page(page, options: ExtractOptions, pdfium, raw) -> tuple[str, str, list[str]]:

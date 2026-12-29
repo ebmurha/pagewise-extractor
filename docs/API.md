@@ -9,7 +9,7 @@ data = result.to_dict()
 
 `extract(source, *, options=None, providers=None, logger=None)` accepts a local path, bytes, or a readable seekable binary stream. Streams are read from the start and returned to their original position. The caller owns the stream. A SHA-256 digest identifies the exact bytes read. The default input ceiling is 64 MiB and the default PDF page limit is 1,000. Use `ExtractOptions` to adjust these bounds and the minimum text length used as a quality signal.
 
-The default provider is `pdfium` and the available OCR policy is `never`. PDFium uses one document handle. Native extraction checks a 120-second budget between pages, so an individual native call can exceed it. The spacing heuristic uses PDFium character geometry where available. Table structure and reading order need separate validation. A short credible passage can be accepted. A verified blank page can appear alongside successfully extracted pages. A page number alone or an image without usable text requires another extraction capability.
+The default provider is `pdfium` with OCR policy `never`. PDFium uses one document handle. Native extraction checks a 120-second budget between pages, so an individual native call can exceed it. The spacing heuristic uses PDFium character geometry where available. Table structure and reading order need separate validation. A short credible passage can be accepted. A verified blank page can appear alongside successfully extracted pages.
 
 With `ExtractOptions.from_profile(profile, **overrides)`, explicit overrides take precedence over the selected profile. The built-in defaults fill in omitted settings. The CLI accepts a JSON object with option field names through `--profile PATH`. Explicit CLI flags override the selected profile. Choose `--pagewise` or `--no-pagewise` to override page grouping. Use `source_type` for bytes or streams whose MIME type cannot be inferred from a supported signature. File extensions are used when a local path lacks a recognized signature.
 
@@ -26,6 +26,16 @@ With `ExtractOptions.from_profile(profile, **overrides)`, explicit overrides tak
 | 130 | Interrupted |
 
 In JSON mode, stdout contains one result or error object. Error objects include `schema_version`, `status`, `exit_code` and coded diagnostics. Interruption or help can exit before returning an envelope. Progress goes to stderr in the CLI or to the caller's logger in the API. The API raises typed exceptions for fatal failures.
+
+## Local OCR
+
+Install the `ocr` extra, then run `pagewise-extract models prepare --language fr` to prepare the default PP-OCRv6 Small models explicitly. Choose `--ocr-model pp-ocrv6-medium` for a separate Medium preparation. JPEG and PNG inputs must contain one frame. PDFs use PDFium and RapidOCR with CPU ONNX Runtime. Prepared models are checked locally before extraction. Running `doctor --language fr` reports dependencies, runtime availability and cache readiness. Pass the same `--model-cache` to preparation, doctor and extraction to use a custom cache.
+
+`ocr="auto"` uses credible embedded text, preserves verified blank pages and runs OCR where native text is unresolved. `ocr="always"` renders each PDF page and runs OCR on it. Both policies OCR standalone JPEG and PNG images directly. Use `ExtractOptions(ocr="auto", language="fr")` in Python. English is the default recognition language.
+
+Rendered pages use 200 DPI by default. The pixel ceiling is 16 million per image or rendered page. Adjust `render_dpi`, `max_image_pixels`, and the cooperative 120-second `ocr_timeout` through options or flags. OCR returns text in engine order. The `min_ocr_confidence` threshold defaults to 0.5 per line. The attempt confidence is the minimum recognized line score, and a line below the threshold leaves the page unresolved. The optional `ocr` object records the enabled policy, provider, model, language and whether inference ran. Page attempts show each actual route and its outcome.
+
+The model assets are distributed under the upstream Apache-2.0 terms. [Model license and attribution](https://github.com/RapidAI/RapidOCR/blob/v3.10.1/python/rapidocr/MODEL_LICENSES.md)
 
 ## Providers
 
