@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev2
+
+- Add optional in-memory preparation for Pillow images and individual PDF pages.
+- Support explicit crop boxes, quarter-turn rotation, and conservative automatic splitting into up to four regions.
+- Report ordered region geometry and text spans when local OCR uses preprocessing.
+
 ## 1.0.0.dev1
 
 - Add opt-in CPU OCR for PDFs and standalone JPEG and PNG images.

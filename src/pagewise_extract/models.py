@@ -106,6 +106,29 @@ class ProviderResult:
     used_capabilities: tuple[str, ...] | None = None
     attempts: list[ProviderAttempt] | None = None
     ocr_used: bool = False
+    regions: list[RegionOutcome] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class RegionGeometry:
+    logical_index: int
+    source_size: tuple[int, int]
+    bbox: tuple[int, int, int, int]
+    prepared_size: tuple[int, int]
+    transform: tuple[int, int, int, int, int, int]
+    coordinate_space: str
+    page_number: int | None = None
+    render_dpi: int | None = None
+    split_confidence: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RegionOutcome:
+    geometry: RegionGeometry
+    status: str
+    reasons: tuple[str, ...]
+    start: int | None = None
+    end: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +160,7 @@ class DocumentResult:
     used_capabilities: list[str]
     pages: list[dict[str, Any]] | None = None
     ocr: dict[str, Any] | None = None
+    preprocessing: dict[str, Any] | None = None
     schema_version: str = field(default="1", init=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -146,6 +170,8 @@ class DocumentResult:
             del data["pages"]
         if self.ocr is None:
             del data["ocr"]
+        if self.preprocessing is None:
+            del data["preprocessing"]
         return data
 
 

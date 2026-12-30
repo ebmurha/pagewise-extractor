@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..config import ExtractOptions
 from ..exceptions import ConfigurationError, DependencyMissingError, InvalidInputError, ProviderError
-from ..models import Diagnostic, ProviderAttempt, ProviderCapability, ProviderResult
+from ..models import Diagnostic, ProviderAttempt, ProviderCapability, ProviderResult, RegionOutcome
 from ..quality import assess_embedded_text
 from .base import CONTRACT_VERSION, OCR_IMAGE_TYPES, ProviderRequest
 from .ocr_models import RAPIDOCR_VERSION, prepared_paths
@@ -100,8 +100,15 @@ class RapidOCRProvider:
 
     def extract(self, request: ProviderRequest) -> ProviderResult:
         deadline = time.monotonic() + request.options.ocr_timeout
-        with _decode_image(request.content, request.source_type, request.options.max_image_pixels) as image:
-            outcome = self.recognize(image, request.options, deadline)
+        options = request.options
+        prep = options.preprocessing
+        limit = min(options.max_image_pixels, prep.max_image_pixels) if prep else options.max_image_pixels
+        regions = []
+        with _decode_image(request.content, request.source_type, limit) as image:
+            if prep is None:
+                outcome = self.recognize(image, options, deadline)
+            else:
+                outcome, regions = self.recognize_prepared(image, options, deadline)
         if outcome.status == "failed":
             raise ProviderError(OCR_ERRORS[outcome.reasons[0]])
         warnings = []
@@ -109,7 +116,40 @@ class RapidOCRProvider:
             warnings.append(Diagnostic("ocr_unresolved", "Local OCR did not produce reliable text."))
         return ProviderResult(
             outcome.text, outcome.status, attempts=[outcome.attempt()], warnings=warnings, ocr_used=outcome.invoked,
+            regions=regions,
         )
+
+    def recognize_prepared(self, image, options: ExtractOptions, deadline: float, *, page_number=None, dpi=None):
+        from ..preprocessing import _prepare
+        from .pdfium import _PAGE_NUMBER
+
+        outcomes = []
+        regions = []
+        with _prepare(image, options.preprocessing, page_number=page_number, dpi=dpi) as prepared:
+            for region in prepared.regions:
+                outcome = self.recognize(region.image, options, deadline)
+                if page_number is not None and outcome.status == "ok" and _PAGE_NUMBER.fullmatch(outcome.text):
+                    outcome = replace(outcome, text="", status="quality_unresolved", reasons=("ocr_page_number_only",))
+                outcomes.append(outcome)
+                regions.append(RegionOutcome(region.geometry, outcome.status, outcome.reasons))
+
+        invoked = any(outcome.invoked for outcome in outcomes)
+        scores = [outcome.confidence for outcome in outcomes if outcome.confidence is not None]
+        confidence = min(scores, default=None)
+        failure = next((outcome for outcome in outcomes if outcome.status == "failed"), None)
+        if failure is None:
+            failure = next((outcome for outcome in outcomes if outcome.status != "ok"), None)
+        if failure is not None:
+            return replace(failure, invoked=invoked, confidence=confidence), regions
+
+        texts, offset = [], 0
+        for index, outcome in enumerate(outcomes):
+            text = outcome.text.replace("\r\n", "\n").replace("\r", "\n")
+            texts.append(text)
+            end = offset + len(text)
+            regions[index] = replace(regions[index], start=offset, end=end)
+            offset = end + 2
+        return Recognition("\n\n".join(texts), "ok", confidence=confidence, invoked=invoked), regions
 
     def recognize(self, image, options: ExtractOptions, deadline: float) -> Recognition:
         key = (options.ocr_model, options.language, _RUNTIME_VERSION, self._paths)

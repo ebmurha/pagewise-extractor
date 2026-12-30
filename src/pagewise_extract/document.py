@@ -9,11 +9,12 @@ import os
 import re
 import stat
 from bisect import bisect_left
-from dataclasses import replace
+from dataclasses import asdict, replace
+from itertools import combinations, groupby
 from pathlib import Path
 from typing import BinaryIO, Mapping
 
-from .config import IDENTIFIER, MIME_TYPE, ExtractOptions
+from .config import IDENTIFIER, MIME_TYPE, ExtractOptions, PreprocessOptions, boxes_overlap
 from .exceptions import (
     ConfigurationError,
     DependencyMissingError,
@@ -21,7 +22,9 @@ from .exceptions import (
     ProviderError,
     UnsupportedCapabilityError,
 )
-from .models import Diagnostic, DocumentResult, PageReference, ProviderAttempt, ProviderResult
+from .models import (
+    Diagnostic, DocumentResult, PageReference, ProviderAttempt, ProviderResult, RegionGeometry, RegionOutcome,
+)
 from .providers.base import CONTRACT_VERSION, OCR_IMAGE_TYPES, PDF_MIME_TYPE, Provider, ProviderRequest, has_pdf_header
 from .providers.registry import BUILTIN_PROVIDERS, resolve_provider
 
@@ -151,6 +154,10 @@ def extract(
         raise UnsupportedCapabilityError("Select PDFium or RapidOCR to use the local OCR policy.")
     if options.pagewise and source_type != PDF_MIME_TYPE:
         raise UnsupportedCapabilityError("Physical page grouping requires a PDF source.")
+    if options.preprocessing is not None:
+        from .preprocessing import require_preprocessing
+
+        require_preprocessing()
     provider = resolve_provider(options, providers)
     if source_type not in provider.input_types:
         raise InvalidInputError(f"The selected provider does not accept {source_type}.")
@@ -185,7 +192,7 @@ def extract(
     result = normalize_result(
         output, source_sha256=source_sha256, source_type=source_type, provider_id=options.provider,
         provider_version=provider.version, requested_capabilities=requested, pagewise=options.pagewise,
-        max_pdf_pages=options.max_pdf_pages,
+        max_pdf_pages=options.max_pdf_pages, preprocessing=options.preprocessing,
     )
     if options.ocr != "never":
         result.ocr = {
@@ -314,6 +321,7 @@ def normalize_result(
     requested_capabilities: tuple[str, ...] = ("text",),
     pagewise: bool = False,
     max_pdf_pages: int = 1000,
+    preprocessing: PreprocessOptions | None = None,
 ) -> DocumentResult:
     """Validate and normalize a provider result without opening the source."""
     if not isinstance(source_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", source_sha256):
@@ -365,6 +373,100 @@ def normalize_result(
          "text": text[ref.start:ref.end]}
         for ref in refs
     ] if pagewise else None
+    metadata = _normalized_preprocessing(result, text, refs, preprocessing)
     return DocumentResult(
-        source_sha256, source_type, result.status, text, refs, attempts, warnings, errors, requested, used, pages
+        source_sha256, source_type, result.status, text, refs, attempts, warnings, errors, requested, used, pages,
+        preprocessing=metadata,
     )
+
+
+def _normalized_preprocessing(result, text, refs, options):
+    from .preprocessing import region_transform
+
+    if options is None:
+        if result.regions:
+            raise ProviderError("The provider returned unrequested preprocessing regions.")
+        return None
+    if not isinstance(options, PreprocessOptions):
+        raise ConfigurationError("preprocessing must be PreprocessOptions.")
+    regions = result.regions
+    if not isinstance(regions, list) or len(regions) > max(1, len(refs)) * options.max_regions:
+        raise ProviderError("The provider returned an invalid preprocessing region count.")
+    parent_refs = {ref.page_number: ref for ref in refs} if refs else {
+        None: PageReference(1, 0, len(text), result.status),
+    }
+    for region in regions:
+        if not isinstance(region, RegionOutcome) or not isinstance(region.geometry, RegionGeometry):
+            raise ProviderError("The provider returned invalid preprocessing geometry.")
+        geometry = region.geometry
+        page = geometry.page_number
+        if (page is not None and type(page) is not int) or page not in parent_refs:
+            raise ProviderError("Preprocessing regions must belong to a physical page or standalone image.")
+        if not isinstance(region.status, str) or region.status not in ("ok", "quality_unresolved", "failed"):
+            raise ProviderError("The provider returned an invalid region outcome.")
+        if not isinstance(region.reasons, tuple) or not _valid_reasons(list(region.reasons)):
+            raise ProviderError("The provider returned invalid region reasons.")
+
+    previous_page = -1
+    serialized = []
+    applied = False
+    for page, group in groupby(regions, key=lambda region: region.geometry.page_number):
+        group = list(group)
+        order = page if page is not None else 0
+        if order <= previous_page or len(group) > options.max_regions:
+            raise ProviderError("Preprocessing regions must be ordered within physical pages.")
+        previous_page = order
+        parent = parent_refs[page]
+        first = group[0].geometry
+        source = first.source_size
+        if (not isinstance(source, tuple) or len(source) != 2 or any(type(v) is not int or v <= 0 for v in source)
+                or source[0] * source[1] > options.max_image_pixels):
+            raise ProviderError("The provider returned invalid source raster dimensions.")
+        offset = 0
+        boxes = []
+        for index, region in enumerate(group, 1):
+            geom = region.geometry
+            box = geom.bbox
+            if not isinstance(box, tuple) or len(box) != 4 or any(type(v) is not int for v in box):
+                raise ProviderError("The provider returned invalid region bounds.")
+            l, t, r, b = box
+            width, height = r - l, b - t
+            size = (height, width) if options.rotation_degrees in (90, 270) else (width, height)
+            confidence = geom.split_confidence
+            if (
+                not (0 <= l < r <= source[0] and 0 <= t < b <= source[1])
+                or type(geom.logical_index) is not int or geom.logical_index != index
+                or geom.source_size != source or geom.render_dpi != first.render_dpi
+                or geom.prepared_size != size or any(type(v) is not int for v in geom.prepared_size)
+                or geom.transform != region_transform(box, options.rotation_degrees)
+                or any(type(v) is not int for v in geom.transform)
+                or (confidence is not None and (type(confidence) not in (int, float) or not 0 <= confidence <= 1))
+                or (page is None and (geom.coordinate_space != "image_raster_pixels" or geom.render_dpi is not None))
+                or (page is not None and (geom.coordinate_space != "pdf_page_raster_pixels"
+                    or type(geom.render_dpi) is not int or not 72 <= geom.render_dpi <= 600))
+            ):
+                raise ProviderError("The provider returned invalid region geometry.")
+            boxes.append(box)
+            start = end = None
+            if parent.status == "ok":
+                if (region.status != "ok" or type(region.start) is not int or type(region.end) is not int
+                        or not offset == region.start < region.end <= parent.end - parent.start):
+                    raise ProviderError("The provider returned invalid region offsets.")
+                start, end = parent.start + region.start, parent.start + region.end
+                if not text[start:end].strip() or (index < len(group) and text[end:end + 2] != "\n\n"):
+                    raise ProviderError("Region text and separators do not match the parent text.")
+                offset = region.end + (2 if index < len(group) else 0)
+            elif region.start is not None or region.end is not None:
+                raise ProviderError("Held pages cannot refer to omitted region text.")
+            serialized.append({**asdict(geom), "status": region.status, "reasons": list(region.reasons),
+                               "start": start, "end": end})
+        if parent.status == "ok" and parent.start + offset != parent.end:
+            raise ProviderError("The region spans do not cover the accepted parent text.")
+        full = (0, 0, *source)
+        if (any(boxes_overlap(a, b) for a, b in combinations(boxes, 2))
+                or (options.split == "manual" and tuple(boxes) != options.boxes)
+                or (options.split == "none" and boxes != [full])
+                or (options.split == "auto" and sum((r - l) * (b - t) for l, t, r, b in boxes) != source[0] * source[1])):
+            raise ProviderError("The region partition does not match the requested split.")
+        applied |= bool(options.rotation_degrees or boxes != [full])
+    return {"requested": asdict(options), "outcome": "applied" if applied else "not_needed", "regions": serialized}

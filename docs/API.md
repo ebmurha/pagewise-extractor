@@ -37,6 +37,37 @@ Rendered pages use 200 DPI by default. The pixel ceiling is 16 million per image
 
 The model assets are distributed under the upstream Apache-2.0 terms. [Model license and attribution](https://github.com/RapidAI/RapidOCR/blob/v3.10.1/python/rapidocr/MODEL_LICENSES.md)
 
+## Raster preparation
+
+Install `pagewise-extract[preprocessing]` to prepare images for your own OCR engine or another application. The result owns its region images and closes them when its context exits. The input image or stream stays open.
+
+```python
+from PIL import Image
+from pagewise_extract import PreprocessOptions, preprocess_image, preprocess_pdf_page
+
+options = PreprocessOptions(split="auto", max_regions=4)
+with Image.open("scan.png") as image, preprocess_image(image, options=options) as prepared:
+    for region in prepared.regions:
+        print(region.geometry.logical_index, region.geometry.bbox, region.image.size)
+
+with preprocess_pdf_page("scan.pdf", 3, options=options, render_dpi=200) as prepared:
+    print(prepared.regions[0].geometry)
+```
+
+`split="auto"` looks for balanced gutters or separator rules in horizontal or vertical strips and 2×2 grids. It preserves all source pixels and keeps the whole image when the evidence is ambiguous. Some forms, text columns and mixed layouts can resemble separate pages. Use `split="manual"` with ordered, nonoverlapping `boxes` when the layout is known. The default is `split="none"`. Set `rotation_degrees` to 0, 90, 180 or 270 for counter-clockwise rotation after cropping. The raster limit is 16 million pixels and `max_regions` accepts 1–4.
+
+Boxes are half-open `(left, top, right, bottom)` coordinates on the source raster, with the origin at the top left. Each region records source and prepared dimensions and the affine transform `(a,b,c,d,e,f)`. A prepared pixel edge `(x,y)` maps to `(a*x+b*y+c, d*x+e*y+f)` on the source raster. PDF regions also record the 1-based physical page and rendering DPI, with coordinates in the rendered page's pixels. Split confidence is a heuristic.
+
+With both extras installed and a model prepared, use `ExtractOptions(ocr="auto", language="fr", preprocessing=options)` or run:
+
+```sh
+pagewise-extract extract scan.pdf --ocr auto --language fr --split auto --rotation-degrees 90 --format json
+```
+
+To supply manual boxes, pass a JSON file with `--profile`, for example `{"ocr":"always","preprocessing":{"split":"manual","boxes":[[0,0,600,800],[620,0,1220,800]]}}`. Inline manual boxes apply to a standalone image or a single-page PDF. Use `preprocess_pdf_page` to crop a selected page in a longer PDF. Under `ocr="auto"`, accepted native text bypasses preparation.
+
+When selected, the JSON `preprocessing` field reports the requested settings, outcome and ordered regions. Accepted region text is separated by two line feeds. Region offsets are half-open Unicode code-point indices into document text and exclude the separator. If any required region fails or is unresolved, the physical page or standalone image contributes no text and its region offsets are null. Image regions have a null PDF page number.
+
 ## Providers
 
 Install an adapter that declares a no-argument factory in the `pagewise_extract.providers` entry-point group, or pass an adapter object in the `providers` mapping keyed by its ID. Select it with `ExtractOptions(provider="my-adapter")` or use `--provider my-adapter` for an installed adapter. `doctor` lists installed entry points without importing them.

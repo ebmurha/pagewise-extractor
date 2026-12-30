@@ -7,6 +7,7 @@ import json
 import os
 import re
 from dataclasses import asdict, dataclass, field
+from itertools import combinations
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -15,6 +16,52 @@ from .exceptions import ConfigurationError, UnsupportedCapabilityError
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}")
 MIME_TYPE = re.compile(r"[a-z0-9][a-z0-9.+_-]{0,63}/[a-z0-9][a-z0-9.+_-]{0,63}")
 OCR_MODELS = ("pp-ocrv6-small", "pp-ocrv6-medium")
+MAX_IMAGE_PIXELS = 16_000_000
+
+
+@dataclass(frozen=True, slots=True)
+class PreprocessOptions:
+    split: str = "none"
+    boxes: tuple[tuple[int, int, int, int], ...] = ()
+    rotation_degrees: int = 0
+    max_regions: int = 4
+    max_image_pixels: int = MAX_IMAGE_PIXELS
+
+    def __post_init__(self) -> None:
+        if self.split not in ("none", "auto", "manual"):
+            raise ConfigurationError("split must be none, auto, or manual.")
+        if type(self.rotation_degrees) is not int or self.rotation_degrees not in (0, 90, 180, 270):
+            raise ConfigurationError("rotation_degrees must be 0, 90, 180, or 270.")
+        if type(self.max_regions) is not int or not 1 <= self.max_regions <= 4:
+            raise ConfigurationError("max_regions must be an integer from 1 to 4.")
+        if type(self.max_image_pixels) is not int or not 1 <= self.max_image_pixels <= MAX_IMAGE_PIXELS:
+            raise ConfigurationError("Preprocessing max_image_pixels must be within the 16 million pixel ceiling.")
+        if not isinstance(self.boxes, (list, tuple)) or len(self.boxes) > self.max_regions:
+            raise ConfigurationError("Provide a bounded list of manual boxes.")
+        if bool(self.boxes) != (self.split == "manual"):
+            raise ConfigurationError("Manual splitting requires boxes, which are only valid in manual mode.")
+        boxes = []
+        for box in self.boxes:
+            if not isinstance(box, (list, tuple)) or len(box) != 4 or any(type(v) is not int for v in box):
+                raise ConfigurationError("Each manual box requires four integer pixel edges.")
+            left, top, right, bottom = box
+            if not (0 <= left < right <= MAX_IMAGE_PIXELS and 0 <= top < bottom <= MAX_IMAGE_PIXELS):
+                raise ConfigurationError("Manual box edges must describe a nonempty raster region.")
+            boxes.append(tuple(box))
+        if any(boxes_overlap(a, b) for a, b in combinations(boxes, 2)):
+            raise ConfigurationError("Manual boxes cannot overlap.")
+        object.__setattr__(self, "boxes", tuple(boxes))
+
+    @classmethod
+    def from_mapping(cls, values: Mapping[str, Any]) -> PreprocessOptions:
+        try:
+            return cls(**values)
+        except TypeError:
+            raise ConfigurationError("The preprocessing profile contains an unknown option.") from None
+
+
+def boxes_overlap(a, b) -> bool:
+    return max(a[0], b[0]) < min(a[2], b[2]) and max(a[1], b[1]) < min(a[3], b[3])
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +84,7 @@ class ExtractOptions:
     max_image_pixels: int = 16_000_000
     ocr_timeout: float = 120
     min_ocr_confidence: float = 0.5
+    preprocessing: PreprocessOptions | None = None
 
     @classmethod
     def from_profile(cls, profile: Mapping[str, Any], **overrides: Any) -> ExtractOptions:
@@ -44,7 +92,10 @@ class ExtractOptions:
         if not isinstance(profile, Mapping):
             raise ConfigurationError("An extraction profile must be an object.")
         try:
-            options = cls(**(dict(profile) | overrides))
+            settings = dict(profile) | overrides
+            if isinstance(settings.get("preprocessing"), Mapping):
+                settings["preprocessing"] = PreprocessOptions.from_mapping(settings["preprocessing"])
+            options = cls(**settings)
         except TypeError:
             raise ConfigurationError("The extraction profile contains an unknown option.") from None
         options.validate()
@@ -55,6 +106,11 @@ class ExtractOptions:
             raise ConfigurationError("Specify a valid provider ID.")
         if self.ocr not in ("never", "auto", "always"):
             raise ConfigurationError("OCR policy must be never, auto, or always.")
+        if self.preprocessing is not None:
+            if not isinstance(self.preprocessing, PreprocessOptions):
+                raise ConfigurationError("preprocessing must be PreprocessOptions.")
+            if self.ocr == "never" or self.provider not in ("pdfium", "rapidocr"):
+                raise UnsupportedCapabilityError("Preprocessing requires an enabled built-in OCR route.")
         if self.ocr_provider != "rapidocr":
             raise UnsupportedCapabilityError("The available local OCR provider is rapidocr.")
         if self.ocr_model not in OCR_MODELS:

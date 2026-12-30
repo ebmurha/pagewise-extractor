@@ -6,7 +6,7 @@ import math
 import re
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from importlib.metadata import PackageNotFoundError, version
 from itertools import pairwise
@@ -29,6 +29,45 @@ def check_pdfium() -> ProviderCapability:
     except (ImportError, OSError):
         return ProviderCapability("pdfium", False, missing_python_packages=["pypdfium2"])
     return ProviderCapability("pdfium", True)
+
+
+def open_pdf(content: bytes, max_pages: int):
+    import pypdfium2 as pdfium
+    from pypdfium2 import raw
+
+    if not has_pdf_header(content):
+        raise InvalidInputError("Input is missing a PDF header.")
+    try:
+        document = pdfium.PdfDocument(content)
+    except pdfium.PdfiumError as exc:
+        if exc.err_code in (raw.FPDF_ERR_PASSWORD, raw.FPDF_ERR_SECURITY):
+            raise InvalidInputError("Encrypted PDFs are unsupported.") from None
+        raise InvalidInputError("PDFium could not open the PDF.") from None
+    try:
+        if raw.FPDF_GetSecurityHandlerRevision(document) != -1:
+            raise InvalidInputError("Encrypted PDFs are unsupported.")
+        if not 0 < len(document) <= max_pages:
+            raise InvalidInputError("The PDF has no pages or exceeds max_pdf_pages.")
+    except BaseException:
+        document.close()
+        raise
+    return document
+
+
+class _RenderLimitError(InvalidInputError):
+    pass
+
+
+@contextmanager
+def render_raster(page, dpi: int, max_pixels: int):
+    width, height = page.get_size()
+    scale = dpi / 72
+    if math.ceil(width * scale) * math.ceil(height * scale) > max_pixels:
+        raise _RenderLimitError("The PDF page exceeds the render pixel limit.")
+    with closing(page.render(scale=scale)) as bitmap, bitmap.to_pil() as image:
+        if image.width * image.height > max_pixels:
+            raise _RenderLimitError("The PDF page exceeds the render pixel limit.")
+        yield image
 
 
 class PDFiumProvider:
@@ -61,28 +100,19 @@ class PDFiumProvider:
         import pypdfium2 as pdfium
         from pypdfium2 import raw
 
-        if not has_pdf_header(request.content):
-            raise InvalidInputError("Input is missing a PDF header.")
         deadline = time.monotonic() + request.options.native_timeout
         with _PDFIUM_LOCK:
             if request.options.ocr != "always" and time.monotonic() >= deadline:
                 raise ProviderError("The native extraction time budget was reached.")
-            try:
-                document = pdfium.PdfDocument(request.content)
-            except pdfium.PdfiumError as exc:
-                if exc.err_code in (raw.FPDF_ERR_PASSWORD, raw.FPDF_ERR_SECURITY):
-                    raise InvalidInputError("Encrypted PDFs are unsupported.") from None
-                raise InvalidInputError("PDFium could not open the PDF.") from None
-            with closing(document):
-                if raw.FPDF_GetSecurityHandlerRevision(document) != -1:
-                    raise InvalidInputError("Encrypted PDFs are unsupported.")
+            with closing(open_pdf(request.content, request.options.max_pdf_pages)) as document:
                 total = len(document)
-                if not 0 < total <= request.options.max_pdf_pages:
-                    raise InvalidInputError("The PDF has no pages or exceeds max_pdf_pages.")
+                prep = request.options.preprocessing
+                if prep is not None and prep.split == "manual" and total != 1:
+                    raise ConfigurationError("Inline manual preprocessing requires a single-page PDF.")
                 return self._read_pages(document, total, request, deadline, pdfium, raw)
 
     def _read_pages(self, document, total, request, deadline, pdfium, raw) -> ProviderResult:
-        texts, refs, attempts = [], [], []
+        texts, refs, attempts, regions = [], [], [], []
         errors = {}
         warning_codes = set()
         offset = 0
@@ -97,7 +127,8 @@ class PDFiumProvider:
                 try:
                     with closing(document[number - 1]) as page:
                         text, status, reasons, invoked = self._extract_page(
-                            page, number, request.options, deadline, ocr_deadline, native_version, page_attempts, pdfium, raw
+                            page, number, request.options, deadline, ocr_deadline, native_version, page_attempts,
+                            regions, pdfium, raw,
                         )
                         ocr_used |= invoked
                 except pdfium.PdfiumError:
@@ -138,10 +169,11 @@ class PDFiumProvider:
         return ProviderResult(
             "\n\n".join(texts), status, page_refs=refs, warnings=warnings,
             errors=list(errors.values()), attempts=attempts if self._ocr else None, ocr_used=ocr_used,
+            regions=regions,
         )
 
     def _extract_page(
-        self, page, number, options, deadline, ocr_deadline, native_version, attempts, pdfium, raw
+        self, page, number, options, deadline, ocr_deadline, native_version, attempts, regions, pdfium, raw
     ):
         if options.ocr != "always":
             if self._ocr and time.monotonic() >= deadline:
@@ -164,13 +196,18 @@ class PDFiumProvider:
             outcome = Recognition("", "failed", ("ocr_timeout",))
         else:
             try:
-                width, height = page.get_size()
-                scale = options.render_dpi / 72
-                if math.ceil(width * scale) * math.ceil(height * scale) > options.max_image_pixels:
-                    outcome = Recognition("", "failed", ("ocr_render_limit",))
-                else:
-                    with closing(page.render(scale=scale)) as bitmap, bitmap.to_pil() as image:
+                prep = options.preprocessing
+                limit = min(options.max_image_pixels, prep.max_image_pixels) if prep else options.max_image_pixels
+                with render_raster(page, options.render_dpi, limit) as image:
+                    if prep is None:
                         outcome = self._ocr.recognize(image, options, ocr_deadline)
+                    else:
+                        outcome, page_regions = self._ocr.recognize_prepared(
+                            image, options, ocr_deadline, page_number=number, dpi=options.render_dpi,
+                        )
+                        regions.extend(page_regions)
+            except _RenderLimitError:
+                outcome = Recognition("", "failed", ("ocr_render_limit",))
             except (pdfium.PdfiumError, ValueError, OverflowError):
                 outcome = Recognition("", "failed", ("ocr_render_failed",))
         if outcome.status == "ok" and _PAGE_NUMBER.fullmatch(outcome.text):

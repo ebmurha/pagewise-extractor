@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import unittest
@@ -17,6 +18,9 @@ from pagewise_extract.providers.marker_ocr import (
     _logical_page_headings,
 )
 from pagewise_extract.quality import assess_embedded_text
+
+SAMPLE_ROOT = Path(os.environ.get("PAGEWISE_TEST_PDF_SAMPLES",
+                                 Path(__file__).resolve().parents[1] / "local-docs" / "samples"))
 
 
 class EmbeddedTextQualityTests(unittest.TestCase):
@@ -80,7 +84,7 @@ class OCRPreprocessingTests(unittest.TestCase):
     def test_supplied_two_up_sample_splits_every_physical_page(self):
         from pagewise_extract.preprocessing import prepare_page_for_ocr
 
-        sample = Path(__file__).resolve().parents[1] / "local-docs" / "samples" / "two-up-pdf-sample.pdf"
+        sample = SAMPLE_ROOT / "two-up-pdf-sample.pdf"
         if not sample.exists():
             self.skipTest("private two-up regression sample is not available")
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -99,7 +103,7 @@ class OCRPreprocessingTests(unittest.TestCase):
     def test_supplied_two_up_sample_splits_at_production_dpi(self):
         from pagewise_extract.preprocessing import prepare_page_for_ocr
 
-        sample = Path(__file__).resolve().parents[1] / "local-docs" / "samples" / "two-up-pdf-sample.pdf"
+        sample = SAMPLE_ROOT / "two-up-pdf-sample.pdf"
         if not sample.exists():
             self.skipTest("private two-up regression sample is not available")
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -117,7 +121,7 @@ class OCRPreprocessingTests(unittest.TestCase):
     def test_supplied_distiller_sample_is_not_split(self):
         from pagewise_extract.preprocessing import prepare_page_for_ocr
 
-        sample = Path(__file__).resolve().parents[1] / "local-docs" / "samples" / "incorrect-pdf-from-word.pdf"
+        sample = SAMPLE_ROOT / "incorrect-pdf-from-word.pdf"
         if not sample.exists():
             self.skipTest("private Distiller regression sample is not available")
         with tempfile.TemporaryDirectory() as temp_dir:

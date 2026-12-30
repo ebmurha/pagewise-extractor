@@ -45,6 +45,8 @@ def build_parser() -> argparse.ArgumentParser:
     extraction.add_argument("--max-image-pixels", type=int, default=argparse.SUPPRESS)
     extraction.add_argument("--ocr-timeout", type=float, default=argparse.SUPPRESS)
     extraction.add_argument("--min-ocr-confidence", type=float, default=argparse.SUPPRESS)
+    extraction.add_argument("--split", choices=("none", "auto", "manual"), default=argparse.SUPPRESS)
+    extraction.add_argument("--rotation-degrees", type=int, default=argparse.SUPPRESS)
     extraction.add_argument("--pagewise", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     extraction.add_argument("--format", choices=("text", "json"), default="text")
     doctor = commands.add_parser("doctor", help="Show native and local OCR readiness", allow_abbrev=False)
@@ -94,6 +96,20 @@ def _options(args: argparse.Namespace) -> ExtractOptions:
         "model_cache", "render_dpi", "max_image_pixels", "ocr_timeout", "min_ocr_confidence",
     )
     overrides = {name: getattr(args, name) for name in option_names if hasattr(args, name)}
+    if hasattr(args, "split") or hasattr(args, "rotation_degrees"):
+        if not isinstance(profile, dict):
+            raise ConfigurationError("An extraction profile must be an object.")
+        selected = profile.get("preprocessing")
+        if selected is not None and not isinstance(selected, dict):
+            raise ConfigurationError("The preprocessing profile must be an object.")
+        prep = dict(selected or {})
+        if hasattr(args, "split"):
+            prep["split"] = args.split
+            if args.split != "manual":
+                prep.pop("boxes", None)
+        if hasattr(args, "rotation_degrees"):
+            prep["rotation_degrees"] = args.rotation_degrees
+        overrides["preprocessing"] = prep
     return ExtractOptions.from_profile(profile, **overrides)
 
 

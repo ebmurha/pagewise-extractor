@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pagewise-extract"
-version = "1.0.0.dev1"
+version = "1.0.0.dev2"
 description = "Document text extraction with native PDF support and pluggable providers."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -30,6 +30,7 @@ classifiers = [
 dependencies = ["pypdfium2==5.13.0"]
 
 [project.optional-dependencies]
+preprocessing = ["Pillow>=10.4", "numpy>=1.23.5,<3"]
 ocr = [
   "rapidocr==3.10.1",
   "onnxruntime==1.23.2; python_version < '3.11'",
