@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev3
+
+- Check proposed automatic splits for crossing content along the full boundary.
+
 ## 1.0.0.dev2
 
 - Add optional in-memory preparation for Pillow images and individual PDF pages.

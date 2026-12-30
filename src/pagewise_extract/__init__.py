@@ -16,7 +16,7 @@ from .providers.base import Provider, ProviderRequest
 from .providers.command import CommandProvider
 from .quality import assess_embedded_text
 
-__version__ = "1.0.0.dev2"
+__version__ = "1.0.0.dev3"
 
 __all__ = [
     "extract", "normalize_result", "assess_embedded_text", "ExtractOptions", "DocumentResult",

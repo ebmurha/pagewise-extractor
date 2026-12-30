@@ -31,6 +31,28 @@ def _separated(left, right) -> bool:
     return min(misses) >= 0.12
 
 
+def _crosses_content(ink, cut: int, *, rule=None) -> bool:
+    """Look for shared strokes and close marks along the entire boundary."""
+    # Include gaps between glyphs, since a cut can split a word without clipping ink.
+    radius = max(5, min(24, round(ink.shape[1] * 0.008)))
+    left, right = cut, cut
+    if rule is not None:
+        # Ignore only the narrow, persistent separator itself.
+        while left > cut - radius and rule[left - 1] >= 0.55:
+            left -= 1
+        while right < cut + radius and rule[right] >= 0.55:
+            right += 1
+        if left == cut - radius or right == cut + radius:
+            return True
+
+    before = ink[:, left - radius:left]
+    after = ink[:, right:right + radius]
+    shared = before.any(axis=1) & after.any(axis=1)
+    # Allow isolated noise, but keep thin continuous strokes intact.
+    stroke = before[:, -1] & after[:, 0] & ((before.sum(axis=1) + after.sum(axis=1)) >= 4)
+    return bool(stroke.any() or (shared[1:] & shared[:-1]).any())
+
+
 def _balanced_cuts(ink, count: int, *, legacy: bool = False, require_separation: bool = True):
     import numpy as np
 
@@ -59,8 +81,12 @@ def _balanced_cuts(ink, count: int, *, legacy: bool = False, require_separation:
             best = smoothed[gutter_options].min()
             best_options = gutter_options[smoothed[gutter_options] <= best + (0.0 if legacy else 0.001)]
             x = int(best_options[0 if legacy else np.argmin(np.abs(best_options - ideal))])
+            if not legacy and _crosses_content(ink, x):
+                return None
             cut = (x, 0.65 + (0.025 - float(smoothed[x])) * 4)
         elif density[rule] >= 0.55 and neighbor_density <= 0.08 and count == 2:
+            if not legacy and _crosses_content(ink, rule, rule=density):
+                return None
             cut = (rule, min(0.99, 0.75 + (density[rule] - neighbor_density) * 0.2))
         else:
             return None

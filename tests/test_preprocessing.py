@@ -49,6 +49,17 @@ def png(image):
         return stream.getvalue()
 
 
+SHARED_REFERENCE = "REFERENCE ZXC-947-528"
+
+
+def draw_shared_reference(image):
+    from PIL import ImageDraw, ImageFont
+
+    font = ImageFont.truetype("arial.ttf" if os.name == "nt" else "DejaVuSans.ttf", size=58)
+    crossing = font.getlength("REFERENCE ZXC-9") + font.getlength("4") / 2
+    ImageDraw.Draw(image).text((image.width // 2 - crossing, 20), SHARED_REFERENCE, font=font, fill=0)
+
+
 @unittest.skipUnless(find_spec("PIL") and find_spec("numpy"), "requires preprocessing extra")
 class PreprocessingTests(unittest.TestCase):
     def assert_partition(self, image, expected, *, max_regions=4):
@@ -92,6 +103,32 @@ class PreprocessingTests(unittest.TestCase):
                         draw.rectangle((x, y, x + 300, y + 7), fill=0)
             self.assert_partition(image, [(0, 0, 800, 600), (800, 0, 1600, 600),
                                           (0, 600, 800, 1200), (800, 600, 1600, 1200)])
+            draw.rectangle((740, 14, 860, 24), fill=0)
+            draw.rectangle((14, 540, 24, 660), fill=0)
+            self.assert_partition(image, [(0, 0, 1600, 1200)])
+
+    def test_shared_reference_keeps_raster_intact_in_either_orientation(self):
+        from PIL import Image
+
+        with notice_image() as image:
+            draw_shared_reference(image)
+            self.assert_partition(image, [(0, 0, *image.size)])
+            for orientation in (Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.TRANSPOSE):
+                with image.transpose(orientation) as transformed:
+                    self.assert_partition(transformed, [(0, 0, *transformed.size)])
+
+    def test_separator_rule_allows_split_until_shared_content_crosses(self):
+        from PIL import Image, ImageDraw
+
+        with Image.new("L", (1200, 800), 255) as image:
+            draw = ImageDraw.Draw(image)
+            for y in range(171, 587, 83):
+                draw.rectangle((100, y, 594, y + 7), fill=0)
+                draw.rectangle((606, y + 22, 1100, y + 29), fill=0)
+            draw.line((600, 100, 600, 760), fill=0, width=3)
+            self.assert_partition(image, [(0, 0, 600, 800), (600, 0, 1200, 800)])
+            draw.rectangle((520, 22, 680, 29), fill=0)
+            self.assert_partition(image, [(0, 0, 1200, 800)])
 
     def test_aligned_columns_table_rule_and_blank_are_unsplit(self):
         from PIL import Image, ImageDraw
@@ -183,6 +220,24 @@ class PreprocessingTests(unittest.TestCase):
 
 @unittest.skipUnless(OCR_CACHE, "requires explicitly prepared models")
 class LivePreprocessingTests(unittest.TestCase):
+    def test_small_preserves_shared_reference_with_auto_split(self):
+        from rapidocr.utils.download_file import DownloadFile
+
+        with notice_image() as image:
+            draw_shared_reference(image)
+            photo = png(image)
+        options = ExtractOptions(ocr="always", language="fr", model_cache=OCR_CACHE)
+        with (patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected network")),
+              patch.object(DownloadFile, "run", side_effect=AssertionError("unexpected download"))):
+            whole = extract(photo, options=options)
+            auto = extract(photo, options=replace(options, preprocessing=PreprocessOptions(split="auto")))
+        self.assertEqual((whole.status, auto.status), ("ok", "ok"))
+        self.assertIn(SHARED_REFERENCE, whole.text)
+        self.assertEqual(auto.text, whole.text)
+        preparation = auto.to_dict()["preprocessing"]
+        self.assertEqual(preparation["outcome"], "not_needed")
+        self.assertEqual([region["bbox"] for region in preparation["regions"]], [(0, 0, 1560, 1000)])
+
     def test_small_reads_both_regions_in_order_offline(self):
         from rapidocr.utils.download_file import DownloadFile
 

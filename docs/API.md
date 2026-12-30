@@ -54,7 +54,7 @@ with preprocess_pdf_page("scan.pdf", 3, options=options, render_dpi=200) as prep
     print(prepared.regions[0].geometry)
 ```
 
-`split="auto"` looks for balanced gutters or separator rules in horizontal or vertical strips and 2×2 grids. It preserves all source pixels and keeps the whole image when the evidence is ambiguous. Some forms, text columns and mixed layouts can resemble separate pages. Use `split="manual"` with ordered, nonoverlapping `boxes` when the layout is known. The default is `split="none"`. Set `rotation_degrees` to 0, 90, 180 or 270 for counter-clockwise rotation after cropping. The raster limit is 16 million pixels and `max_regions` accepts 1–4.
+`split="auto"` looks for balanced gutters or separator rules in horizontal or vertical strips and 2×2 grids. It checks the full length of each proposed boundary for crossing content, including headers and footers. It preserves all source pixels and keeps the whole image when it finds no safe split. Some forms, text columns and mixed layouts can resemble separate pages. Use `split="manual"` with ordered, nonoverlapping `boxes` when the layout is known. The default is `split="none"`. Set `rotation_degrees` to 0, 90, 180 or 270 for counter-clockwise rotation after cropping. The raster limit is 16 million pixels and `max_regions` accepts 1–4.
 
 Boxes are half-open `(left, top, right, bottom)` coordinates on the source raster, with the origin at the top left. Each region records source and prepared dimensions and the affine transform `(a,b,c,d,e,f)`. A prepared pixel edge `(x,y)` maps to `(a*x+b*y+c, d*x+e*y+f)` on the source raster. PDF regions also record the 1-based physical page and rendering DPI, with coordinates in the rendered page's pixels. Split confidence is a heuristic.
 
