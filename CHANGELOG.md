@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev4
+
+- Extract original embedded JPEGs and optionally collect decoded, rendered, or cropped PNGs from PDFs.
+- Export document Markdown, physical page Markdown, and collected images to an explicitly selected new directory.
+
 ## 1.0.0.dev3
 
 - Check proposed automatic splits for crossing content along the full boundary.

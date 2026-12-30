@@ -68,6 +68,45 @@ To supply manual boxes, pass a JSON file with `--profile`, for example `{"ocr":"
 
 When selected, the JSON `preprocessing` field reports the requested settings, outcome and ordered regions. Accepted region text is separated by two line feeds. Region offsets are half-open Unicode code-point indices into document text and exclude the separator. If any required region fails or is unresolved, the physical page or standalone image contributes no text and its region offsets are null. Image regions have a null PDF page number.
 
+## PDF images
+
+```python
+from pagewise_extract import ImageOptions, extract_images
+
+images = extract_images("scan.pdf")  # Original embedded JPEGs
+for artifact in images.artifacts:
+    print(artifact.page_number, artifact.kind, artifact.width, artifact.height)
+    use_image_bytes = artifact.data
+```
+
+Each occurrence has its own ID even when its encoded bytes match another occurrence. An original JPEG is the directly embedded DCT stream. With `pagewise-extract[images]` and `decode_embedded=True`, supported other streams can be decoded into PNG. Embedded results have unknown PDF placement and may omit separate masks, clipping, transforms, and page appearance. Select `rendered` or `cropped` for page appearance. Those PNGs carry physical page numbers, actual DPI, and top-left raster geometry. An empty result on a page with no images is successful. Unsupported streams and exhausted limits are reported in the image status and diagnostics.
+
+`ImageOptions` accepts distinct `kinds` (`embedded`, `rendered`, `cropped`), physical `pages`, and `render_dpi` from 72 to 600. To crop, supply `crops={2: ((0, 0, 300, 400),)}` with the `cropped` kind. Boxes are half-open raster coordinates. For combined OCR and image extraction, pass `ExtractOptions(image_options=...)` or a JSON profile with an `image_options` object. Set `prepared_regions=True` with the `cropped` kind and matching OCR DPI to get the existing prepared regions. Combined extraction reserves text status and physical spans for text. A usable text result with incomplete requested images has status `partial_failure`.
+
+Image collection limits include 16 million pixels per raster, 128 artifacts, 16 MiB per encoded artifact, 32 MiB aggregate, and 8 MiB of inline bytes before base64 encoding. The options also bound visited objects, nested forms, and elapsed work. JSON includes metadata by default. Request payloads with `images.to_dict(inline=True)` or `DocumentResult.to_dict(inline_images=True)`.
+
+```sh
+pagewise-extract images scan.pdf --kind rendered --kind embedded --image-page 1 --image-dpi 144
+pagewise-extract extract scan.pdf --image-kind embedded --decode-embedded --format json
+```
+
+## Markdown and file exports
+
+`to_markdown(result)` and `to_page_markdown(result, physical_page_number)` serialize an existing document. PDF Markdown uses physical page order and marks blank and held pages. `--format markdown` writes document Markdown to stdout.
+
+```python
+from pagewise_extract import export_result
+
+receipt = export_result(result, "exported", markdown=True, pages=True, images=True)
+```
+
+```sh
+pagewise-extract extract scan.pdf --image-kind embedded --export-dir exported \
+  --export-markdown --export-pages --export-images --format json
+```
+
+Each export flag works independently. Page files require physical PDF references. Image export uses the bytes already collected, and exported Markdown links to any images written alongside it. The destination must be new with an existing, writable parent. Pagewise stages the selected files and publishes the complete directory with an exclusive rename. JSON reports relative filenames in the export receipt. Use `--inline-images` for bounded base64 JSON instead of image file export.
+
 ## Providers
 
 Install an adapter that declares a no-argument factory in the `pagewise_extract.providers` entry-point group, or pass an adapter object in the `providers` mapping keyed by its ID. Select it with `ExtractOptions(provider="my-adapter")` or use `--provider my-adapter` for an installed adapter. `doctor` lists installed entry points without importing them.

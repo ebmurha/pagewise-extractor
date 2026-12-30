@@ -35,10 +35,15 @@ NOTICE = "Avis reçu. Référence R-414 et date du dépôt au guichet de la mair
 ENTRYPOINT_MODULE = "pagewise_example_provider"
 
 
-def synthetic_pdf(*pages, raster=None, hidden_text_pages=(), prefix=b""):
+def synthetic_pdf(*pages, raster=None, hidden_text_pages=(), prefix=b"", jpeg=False, repeated=False,
+                  rotations=None, masked=False, form=False):
     """Create a small WinAnsi PDF with optional image-only or image-backed pages."""
     width, height, pixels = raster or (2, 2, b"\x15\x99\x99\x15")
-    compressed = zlib.compress(pixels)
+    compressed = pixels if jpeg else zlib.compress(pixels)
+    rotations = rotations or {}
+    mask_number = 5 + 2 * len(pages)
+    page_image_object = mask_number + int(masked) if form else 4
+    mask = b" /SMask %d 0 R" % mask_number if masked else b""
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Count %d /Kids [%s] >>" % (
@@ -46,20 +51,36 @@ def synthetic_pdf(*pages, raster=None, hidden_text_pages=(), prefix=b""):
         ),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray "
-        b"/BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream"
-        % (width, height, len(compressed), compressed),
+        b"/BitsPerComponent 8 /Filter /%s /Length %d%s >>\nstream\n%s\nendstream"
+        % (width, height, b"DCTDecode" if jpeg else b"FlateDecode", len(compressed), mask, compressed),
     ]
     for page_number, (text, image) in enumerate(pages, start=1):
         data = b"q 420 0 0 540 20 80 cm /Im0 Do Q\n" if image else b""
+        if image and repeated:
+            data += b"q 35 0 0 35 450 50 cm /Im0 Do Q\n"
         if text:
             rendering = b"3 Tr " if page_number in hidden_text_pages else b""
             data += b"BT " + rendering + b"/F1 12 Tf 40 40 Td (" + text.encode("cp1252") + b") Tj ET\n"
         objects.extend([
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 700] "
-            b"/Resources << /Font << /F1 3 0 R >> /XObject << /Im0 4 0 R >> >> "
-            b"/Contents %d 0 R >>" % (len(objects) + 2),
+            b"/Resources << /Font << /F1 3 0 R >> /XObject << /Im0 %d 0 R >> >> "
+            b"/Rotate %d /Contents %d 0 R >>"
+            % (page_image_object, rotations.get(page_number, 0), len(objects) + 2),
             b"<< /Length %d >>\nstream\n" % len(data) + data + b"endstream",
         ])
+    if masked:
+        transparency = zlib.compress(bytes(width * height))
+        objects.append(
+            b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray "
+            b"/BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream"
+            % (width, height, len(transparency), transparency)
+        )
+    if form:
+        stream = b"/Photo Do\n"
+        objects.append(
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /Photo 4 0 R >> >> "
+            b"/Length %d >>\nstream\n%sendstream" % (len(stream), stream)
+        )
     document = bytearray(prefix + b"%PDF-1.4\n")
     offsets = [0]
     for number, obj in enumerate(objects, start=1):

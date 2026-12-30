@@ -107,6 +107,7 @@ class ProviderResult:
     attempts: list[ProviderAttempt] | None = None
     ocr_used: bool = False
     regions: list[RegionOutcome] = field(default_factory=list)
+    images: ImageResult | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +147,55 @@ class PageReference:
     reasons: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True, slots=True)
+class ImageArtifact:
+    id: str
+    kind: str
+    source_sha256: str
+    page_number: int
+    mime_type: str
+    width: int
+    height: int
+    payload_sha256: str
+    data: bytes = field(repr=False)
+    geometry: RegionGeometry | None = None
+    limitations: tuple[str, ...] = ()
+
+    @property
+    def byte_length(self) -> int:
+        return len(self.data)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id, "kind": self.kind, "source_sha256": self.source_sha256,
+            "page_number": self.page_number, "mime_type": self.mime_type, "width": self.width,
+            "height": self.height, "byte_length": self.byte_length, "payload_sha256": self.payload_sha256,
+            "geometry": asdict(self.geometry) if self.geometry is not None else None,
+            "coordinate_space": self.geometry.coordinate_space if self.geometry is not None else "unavailable",
+            "limitations": list(self.limitations),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ImageResult:
+    source_sha256: str
+    source_type: str
+    status: str
+    requested_kinds: tuple[str, ...]
+    used_kinds: tuple[str, ...]
+    visited_pages: tuple[int, ...]
+    artifacts: tuple[ImageArtifact, ...]
+    warnings: tuple[Diagnostic, ...] = ()
+    errors: tuple[Diagnostic, ...] = ()
+    max_inline_bytes: int = 8 * 1024 * 1024
+    schema_version: str = field(default="1", init=False)
+
+    def to_dict(self, *, inline: bool = False, files=None) -> dict[str, Any]:
+        from .images import serialize_images
+
+        return serialize_images(self, inline=inline, files=files)
+
+
 @dataclass(slots=True)
 class DocumentResult:
     source_sha256: str
@@ -161,10 +211,15 @@ class DocumentResult:
     pages: list[dict[str, Any]] | None = None
     ocr: dict[str, Any] | None = None
     preprocessing: dict[str, Any] | None = None
+    images: ImageResult | None = None
+    layout_artifacts: list[LayoutArtifact] = field(default_factory=list)
     schema_version: str = field(default="1", init=False)
 
-    def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
+    def to_dict(self, *, inline_images: bool = False, image_files=None) -> dict[str, Any]:
+        from dataclasses import replace
+
+        data = asdict(replace(self, images=None, layout_artifacts=[]))
+        del data["layout_artifacts"], data["images"]
         data["attempts"] = [attempt.document_dict() for attempt in self.attempts]
         if self.pages is None:
             del data["pages"]
@@ -172,6 +227,8 @@ class DocumentResult:
             del data["ocr"]
         if self.preprocessing is None:
             del data["preprocessing"]
+        if self.images is not None:
+            data["images"] = self.images.to_dict(inline=inline_images, files=image_files)
         return data
 
 

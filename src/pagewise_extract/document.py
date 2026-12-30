@@ -14,7 +14,7 @@ from itertools import combinations, groupby
 from pathlib import Path
 from typing import BinaryIO, Mapping
 
-from .config import IDENTIFIER, MIME_TYPE, ExtractOptions, PreprocessOptions, boxes_overlap
+from .config import IDENTIFIER, MIME_TYPE, ExtractOptions, ImageOptions, PreprocessOptions, boxes_overlap
 from .exceptions import (
     ConfigurationError,
     DependencyMissingError,
@@ -154,6 +154,8 @@ def extract(
         raise UnsupportedCapabilityError("Select PDFium or RapidOCR to use the local OCR policy.")
     if options.pagewise and source_type != PDF_MIME_TYPE:
         raise UnsupportedCapabilityError("Physical page grouping requires a PDF source.")
+    if options.image_options is not None and source_type != PDF_MIME_TYPE:
+        raise UnsupportedCapabilityError("Image collection requires a PDF source.")
     if options.preprocessing is not None:
         from .preprocessing import require_preprocessing
 
@@ -192,7 +194,7 @@ def extract(
     result = normalize_result(
         output, source_sha256=source_sha256, source_type=source_type, provider_id=options.provider,
         provider_version=provider.version, requested_capabilities=requested, pagewise=options.pagewise,
-        max_pdf_pages=options.max_pdf_pages, preprocessing=options.preprocessing,
+        max_pdf_pages=options.max_pdf_pages, preprocessing=options.preprocessing, image_options=options.image_options,
     )
     if options.ocr != "never":
         result.ocr = {
@@ -322,6 +324,7 @@ def normalize_result(
     pagewise: bool = False,
     max_pdf_pages: int = 1000,
     preprocessing: PreprocessOptions | None = None,
+    image_options: ImageOptions | None = None,
 ) -> DocumentResult:
     """Validate and normalize a provider result without opening the source."""
     if not isinstance(source_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", source_sha256):
@@ -374,9 +377,24 @@ def normalize_result(
         for ref in refs
     ] if pagewise else None
     metadata = _normalized_preprocessing(result, text, refs, preprocessing)
+    status = result.status
+    if image_options is None:
+        if result.images is not None:
+            raise ProviderError("The provider returned unrequested image artifacts.")
+    else:
+        from .images import validate_images
+
+        if not isinstance(image_options, ImageOptions) or source_type != PDF_MIME_TYPE:
+            raise ConfigurationError("Image collection requires ImageOptions and a PDF source.")
+        collection = validate_images(
+            result.images, image_options, source_sha256, len(refs),
+            preprocessing=preprocessing, regions=result.regions,
+        )
+        if status == "ok" and collection.status != "ok":
+            status = "partial_failure"
     return DocumentResult(
-        source_sha256, source_type, result.status, text, refs, attempts, warnings, errors, requested, used, pages,
-        preprocessing=metadata,
+        source_sha256, source_type, status, text, refs, attempts, warnings, errors, requested, used, pages,
+        preprocessing=metadata, images=result.images, layout_artifacts=list(result.layout_artifacts),
     )
 
 

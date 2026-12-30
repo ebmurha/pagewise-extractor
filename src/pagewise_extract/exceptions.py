@@ -37,5 +37,9 @@ class ConfigurationError(ExtractionError):
     """The extraction configuration is invalid."""
 
 
+class ExportError(ExtractionError):
+    """An explicitly requested export could not be safely published."""
+
+
 class ConcurrencyError(ExtractionError):
     """A conflicting extraction run is already using the target output."""

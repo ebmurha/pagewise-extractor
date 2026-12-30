@@ -89,6 +89,10 @@ class PDFiumProvider:
     def validate(self, options: ExtractOptions) -> ProviderCapability:
         if options.provider_config:
             raise ConfigurationError("PDFium does not accept provider_config keys.")
+        if options.image_options is not None:
+            from ..images import require_pillow
+
+            require_pillow(options.image_options)
         if options.ocr != "never":
             from .rapidocr import RapidOCRProvider
 
@@ -109,9 +113,14 @@ class PDFiumProvider:
                 prep = request.options.preprocessing
                 if prep is not None and prep.split == "manual" and total != 1:
                     raise ConfigurationError("Inline manual preprocessing requires a single-page PDF.")
-                return self._read_pages(document, total, request, deadline, pdfium, raw)
+                collector = None
+                if request.options.image_options is not None:
+                    from ..images import ImageCollector
 
-    def _read_pages(self, document, total, request, deadline, pdfium, raw) -> ProviderResult:
+                    collector = ImageCollector(request.options.image_options, request.source_sha256, total, prep)
+                return self._read_pages(document, total, request, deadline, pdfium, raw, collector)
+
+    def _read_pages(self, document, total, request, deadline, pdfium, raw, collector) -> ProviderResult:
         texts, refs, attempts, regions = [], [], [], []
         errors = {}
         warning_codes = set()
@@ -121,17 +130,36 @@ class PDFiumProvider:
         native_version = self.version if self._ocr else None
         for number in range(1, total + 1):
             page_attempts = []
-            if not self._ocr and time.monotonic() >= deadline:
+            text_expired = not self._ocr and time.monotonic() >= deadline
+            image_selected = collector is not None and number in collector.selected and collector.ready()
+            if text_expired:
                 text, status, reasons = "", "failed", ["native_timeout"]
-            else:
+            if not text_expired or image_selected:
                 try:
                     with closing(document[number - 1]) as page:
-                        text, status, reasons, invoked = self._extract_page(
-                            page, number, request.options, deadline, ocr_deadline, native_version, page_attempts,
-                            regions, pdfium, raw,
-                        )
-                        ocr_used |= invoked
+                        collect_raster = None
+                        if image_selected:
+                            collector.embedded(page, number, raw)
+
+                            def collect_raster(image=None, prepared=None):
+                                settings = collector.options
+                                if image is not None and settings.render_dpi != request.options.render_dpi:
+                                    return
+                                collector.raster(number, lambda: render_raster(
+                                    page, settings.render_dpi, settings.max_image_pixels,
+                                ), image=image, prepared=prepared)
+
+                        if not text_expired:
+                            text, status, reasons, invoked = self._extract_page(
+                                page, number, request.options, deadline, ocr_deadline, native_version, page_attempts,
+                                regions, pdfium, raw, collect_raster,
+                            )
+                            ocr_used |= invoked
+                        if collect_raster is not None and number not in collector.raster_pages:
+                            collect_raster()
                 except pdfium.PdfiumError:
+                    if image_selected:
+                        collector.issue("image_read_failed", error=True)
                     text, status, reasons = "", "failed", ["page_read_failed"]
                     if self._ocr:
                         page_attempts.append(ProviderAttempt(
@@ -170,10 +198,12 @@ class PDFiumProvider:
             "\n\n".join(texts), status, page_refs=refs, warnings=warnings,
             errors=list(errors.values()), attempts=attempts if self._ocr else None, ocr_used=ocr_used,
             regions=regions,
+            images=collector.result() if collector is not None else None,
         )
 
     def _extract_page(
-        self, page, number, options, deadline, ocr_deadline, native_version, attempts, regions, pdfium, raw
+        self, page, number, options, deadline, ocr_deadline, native_version, attempts, regions, pdfium, raw,
+        collect_raster=None,
     ):
         if options.ocr != "always":
             if self._ocr and time.monotonic() >= deadline:
@@ -201,9 +231,12 @@ class PDFiumProvider:
                 with render_raster(page, options.render_dpi, limit) as image:
                     if prep is None:
                         outcome = self._ocr.recognize(image, options, ocr_deadline)
+                        if collect_raster is not None:
+                            collect_raster(image)
                     else:
                         outcome, page_regions = self._ocr.recognize_prepared(
                             image, options, ocr_deadline, page_number=number, dpi=options.render_dpi,
+                            collect_raster=collect_raster,
                         )
                         regions.extend(page_regions)
             except _RenderLimitError:

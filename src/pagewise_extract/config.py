@@ -9,6 +9,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from itertools import combinations
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Mapping
 
 from .exceptions import ConfigurationError, UnsupportedCapabilityError
@@ -17,6 +18,8 @@ IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}")
 MIME_TYPE = re.compile(r"[a-z0-9][a-z0-9.+_-]{0,63}/[a-z0-9][a-z0-9.+_-]{0,63}")
 OCR_MODELS = ("pp-ocrv6-small", "pp-ocrv6-medium")
 MAX_IMAGE_PIXELS = 16_000_000
+IMAGE_KINDS = ("embedded", "rendered", "cropped")
+MAX_IMAGE_INLINE_BYTES = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +68,66 @@ def boxes_overlap(a, b) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class ImageOptions:
+    kinds: tuple[str, ...] = ("embedded",)
+    pages: tuple[int, ...] = ()
+    render_dpi: int = 200
+    max_image_pixels: int = MAX_IMAGE_PIXELS
+    crops: Mapping[int, tuple[tuple[int, int, int, int], ...]] = field(default_factory=dict)
+    prepared_regions: bool = False
+    decode_embedded: bool = False
+    max_artifacts: int = 128
+    max_artifact_bytes: int = 16 * 1024 * 1024
+    max_total_bytes: int = 32 * 1024 * 1024
+    max_inline_bytes: int = MAX_IMAGE_INLINE_BYTES
+    max_objects: int = 50_000
+    max_depth: int = 8
+    timeout: float = 120
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.kinds, (tuple, list)) or not 1 <= len(self.kinds) <= len(IMAGE_KINDS)
+                or any(kind not in IMAGE_KINDS for kind in self.kinds) or len(set(self.kinds)) != len(self.kinds)):
+            raise ConfigurationError("Select distinct image kinds: embedded, rendered, cropped.")
+        if (not isinstance(self.pages, (tuple, list)) or len(self.pages) > 1000
+                or any(type(page) is not int or not 1 <= page <= 1000 for page in self.pages)
+                or len(set(self.pages)) != len(self.pages)):
+            raise ConfigurationError("Select distinct physical pages from 1 to 1000.")
+        for name, minimum, ceiling in (
+            ("render_dpi", 72, 600), ("max_image_pixels", 1, MAX_IMAGE_PIXELS),
+            ("max_artifacts", 1, 128), ("max_artifact_bytes", 1, 16 * 1024 * 1024),
+            ("max_total_bytes", 1, 32 * 1024 * 1024), ("max_inline_bytes", 0, MAX_IMAGE_INLINE_BYTES),
+            ("max_objects", 1, 50_000), ("max_depth", 1, 8),
+        ):
+            value = getattr(self, name)
+            if type(value) is not int or not minimum <= value <= ceiling:
+                raise ConfigurationError(f"Invalid image limit: {name}.")
+        if type(self.timeout) not in (int, float) or not 0 < self.timeout <= 120:
+            raise ConfigurationError("The image timeout must be positive and at most 120 seconds.")
+        if type(self.decode_embedded) is not bool or type(self.prepared_regions) is not bool:
+            raise ConfigurationError("Image decode and prepared region switches must be boolean.")
+        if self.decode_embedded and "embedded" not in self.kinds:
+            raise ConfigurationError("Decoding requires the embedded image kind.")
+        if (not isinstance(self.crops, Mapping) or len(self.crops) > 128
+                or ("cropped" in self.kinds) != bool(self.crops or self.prepared_regions)
+                or self.crops and self.prepared_regions):
+            raise ConfigurationError("Select cropped images with either page crop boxes or prepared regions.")
+        crops = {}
+        for page, boxes in self.crops.items():
+            if isinstance(page, str) and re.fullmatch(r"[1-9][0-9]{0,3}", page):
+                page = int(page)
+            if (type(page) is not int or not 1 <= page <= 1000 or page in crops
+                    or (self.pages and page not in self.pages)):
+                raise ConfigurationError("Each crop requires a distinct selected physical page.")
+            settings = PreprocessOptions(split="manual", boxes=boxes, max_image_pixels=self.max_image_pixels)
+            crops[page] = settings.boxes
+        if sum(map(len, crops.values())) > self.max_artifacts:
+            raise ConfigurationError("The crop count exceeds the image artifact limit.")
+        object.__setattr__(self, "crops", MappingProxyType(crops))
+        object.__setattr__(self, "kinds", tuple(self.kinds))
+        object.__setattr__(self, "pages", tuple(sorted(self.pages)))
+
+
+@dataclass(frozen=True, slots=True)
 class ExtractOptions:
     provider: str = "pdfium"
     ocr: str = "never"
@@ -85,6 +148,7 @@ class ExtractOptions:
     ocr_timeout: float = 120
     min_ocr_confidence: float = 0.5
     preprocessing: PreprocessOptions | None = None
+    image_options: ImageOptions | None = None
 
     @classmethod
     def from_profile(cls, profile: Mapping[str, Any], **overrides: Any) -> ExtractOptions:
@@ -95,6 +159,8 @@ class ExtractOptions:
             settings = dict(profile) | overrides
             if isinstance(settings.get("preprocessing"), Mapping):
                 settings["preprocessing"] = PreprocessOptions.from_mapping(settings["preprocessing"])
+            if isinstance(settings.get("image_options"), Mapping):
+                settings["image_options"] = ImageOptions(**settings["image_options"])
             options = cls(**settings)
         except TypeError:
             raise ConfigurationError("The extraction profile contains an unknown option.") from None
@@ -111,6 +177,15 @@ class ExtractOptions:
                 raise ConfigurationError("preprocessing must be PreprocessOptions.")
             if self.ocr == "never" or self.provider not in ("pdfium", "rapidocr"):
                 raise UnsupportedCapabilityError("Preprocessing requires an enabled built-in OCR route.")
+        if self.image_options is not None:
+            if not isinstance(self.image_options, ImageOptions):
+                raise ConfigurationError("image_options must be ImageOptions.")
+            if self.provider != "pdfium":
+                raise UnsupportedCapabilityError("Image collection requires the PDFium provider.")
+            if self.image_options.prepared_regions and (
+                self.preprocessing is None or self.render_dpi != self.image_options.render_dpi
+            ):
+                raise ConfigurationError("Prepared crops require preprocessing and matching render DPI.")
         if self.ocr_provider != "rapidocr":
             raise UnsupportedCapabilityError("The available local OCR provider is rapidocr.")
         if self.ocr_model not in OCR_MODELS:

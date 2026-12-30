@@ -119,7 +119,9 @@ class RapidOCRProvider:
             regions=regions,
         )
 
-    def recognize_prepared(self, image, options: ExtractOptions, deadline: float, *, page_number=None, dpi=None):
+    def recognize_prepared(
+        self, image, options: ExtractOptions, deadline: float, *, page_number=None, dpi=None, collect_raster=None,
+    ):
         from ..preprocessing import _prepare
         from .pdfium import _PAGE_NUMBER
 
@@ -132,6 +134,8 @@ class RapidOCRProvider:
                     outcome = replace(outcome, text="", status="quality_unresolved", reasons=("ocr_page_number_only",))
                 outcomes.append(outcome)
                 regions.append(RegionOutcome(region.geometry, outcome.status, outcome.reasons))
+            if collect_raster is not None:
+                collect_raster(image, prepared)
 
         invoked = any(outcome.invoked for outcome in outcomes)
         scores = [outcome.confidence for outcome in outcomes if outcome.confidence is not None]
