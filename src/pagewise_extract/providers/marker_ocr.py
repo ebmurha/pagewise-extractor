@@ -1,7 +1,8 @@
-"""Isolated Marker page adapter. Live model execution requires qualification."""
+"""Run the existing Marker CLI in its own environment."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
@@ -18,31 +19,42 @@ from .base import PageExtractor, markdown_layout_artifacts, text_quality_status
 from .subprocesses import CommandFailure, run_bounded
 
 PAGE_BREAK = "PAGEWISE_LOGICAL_PAGE_BREAK"
-MARKER_VERSION = "2.2.1"
-_PACKAGES = {"marker-pdf": MARKER_VERSION, "indra-ocr": "1.2.0", "surya-ocr": "0.24.0"}
+MARKER_VERSION = "1.10.2"
+_PACKAGES = {"marker-pdf": MARKER_VERSION, "surya-ocr": "0.17.1"}
+_MODEL_REVISIONS = (
+    "layout/2025_09_23", "ocr_error_detection/2025_02_18", "table_recognition/2025_02_18",
+    "text_detection/2025_05_07", "text_recognition/2025_09_23",
+)
 _PIPE_LIMIT = 256 * 1024
 _MARKDOWN_LIMIT = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
 class MarkerRuntime:
-    python: Path
+    executable: Path
     cache: Path
+    font: Path
 
 
 def _runtime(config: ExtractionConfig) -> MarkerRuntime:
+    if config.marker_executable is None:
+        raise ProviderError("Select an existing Marker installation with --marker-executable.")
+    if not config.marker_accept_terms:
+        raise ProviderError("Marker model terms require explicit acknowledgment.")
     if config.marker_model_cache_dir is None:
-        raise ProviderError("Specify a Marker cache root containing an isolated runtime.")
+        raise ProviderError("Specify the prepared Marker model cache directory.")
     try:
-        cache = Path(config.marker_model_cache_dir).expanduser().resolve(strict=True)
-        venv = cache / "runtime"
+        executable = Path(config.marker_executable).absolute()
+        installation = executable.parent.parent
         if os.name == "nt":
-            python = venv / "Scripts" / "python.exe"
-            packages = [venv / "Lib" / "site-packages"]
+            packages = [installation / "Lib" / "site-packages"]
+            expected = "marker_single.exe"
         else:
-            python = venv / "bin" / "python"
-            packages = list((venv / "lib").glob("python3.*/site-packages"))
-        if not (venv / "pyvenv.cfg").is_file() or not python.is_file() or len(packages) != 1:
+            packages = list((installation / "lib").glob("python3.*/site-packages"))
+            expected = "marker_single"
+        if executable.name != expected or not executable.is_file() or not os.access(executable, os.X_OK):
+            raise OSError
+        if len(packages) != 1:
             raise OSError
         installed = {
             dist.metadata["Name"].lower().replace("_", "-"): dist.version
@@ -51,28 +63,46 @@ def _runtime(config: ExtractionConfig) -> MarkerRuntime:
         if any(installed.get(name) != version for name, version in _PACKAGES.items()):
             raise OSError
     except (OSError, RuntimeError, ValueError, TypeError):
-        raise ProviderError("The pinned Marker packages are required in the isolated runtime.") from None
-    return MarkerRuntime(python, cache)
+        raise ProviderError("Select marker_single from an installation of Marker 1.10.2 and Surya 0.17.1.") from None
 
-
-def _authorized_runtime(config: ExtractionConfig) -> MarkerRuntime:
-    _runtime(config)
-    if not config.marker_accept_terms:
-        raise ProviderError("Marker model terms require explicit acknowledgment.")
-    raise ProviderError("Live Marker execution is disabled pending model-use and offline runtime qualification.")
+    try:
+        cache = Path(config.marker_model_cache_dir).expanduser().resolve(strict=True)
+        for revision in _MODEL_REVISIONS:
+            directory = cache / revision
+            files = json.loads(read_output(directory / "manifest.json", 1024 * 1024))["files"]
+            if not isinstance(files, list) or not files:
+                raise ValueError
+            for filename in files:
+                file = directory / filename
+                if (not file.resolve(strict=True).is_relative_to(directory)
+                        or not file.is_file() or not file.stat().st_size):
+                    raise OSError
+        font = packages[0] / "static" / "fonts" / "GoNotoCurrent-Regular.ttf"
+        cached_font = cache / "GoNotoCurrent-Regular.ttf"
+        if cached_font.is_file():
+            font = cached_font
+        if not font.is_file() or not font.stat().st_size:
+            raise OSError
+    except (OSError, ProgressError, RuntimeError, TypeError, ValueError, KeyError):
+        raise ProviderError("The selected Marker installation needs its existing model files and render font.") from None
+    return MarkerRuntime(executable, cache, font)
 
 
 def _child_env(runtime: MarkerRuntime, temporary: Path) -> dict[str, str]:
     env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
     system_path = (str(Path(env["SYSTEMROOT"]) / "System32") if "SYSTEMROOT" in env else os.defpath)
-    env["PATH"] = os.pathsep.join((str(runtime.python.parent), system_path))
-    env.update({key: str(temporary) for key in ("TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE")})
+    env["PATH"] = os.pathsep.join((str(runtime.executable.parent), system_path))
+    env.update({key: str(temporary) for key in (
+        "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME",
+    )})
     env.update(
         MODEL_CACHE_DIR=str(runtime.cache),
-        INDRA_OCR_MODEL_DIR=str(runtime.cache / "indra"),
-        FONT_PATH=str(runtime.cache / "fonts" / "GoNotoCurrent-Regular.ttf"),
-        FONT_DIR=str(runtime.cache / "fonts"),
-        HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TORCH_DEVICE="cpu",
+        FONT_PATH=str(runtime.font),
+        FONT_DIR=str(runtime.font.parent),
+        S3_BASE_URL="file:///pagewise-offline",
+        ARTIFACT_URL="file:///pagewise-offline",
+        RECOGNITION_FONT_DL_BASE="file:///pagewise-offline",
+        HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONNOUSERSITE="1", TORCH_DEVICE="cpu",
     )
     return env
 
@@ -82,7 +112,7 @@ class MarkerOCRExtractor(PageExtractor):
 
     def validate(self, config: ExtractionConfig) -> ProviderCapability:
         try:
-            _authorized_runtime(config)
+            _runtime(config)
         except ProviderError as exc:
             return ProviderCapability(
                 self.name, False, fatal=[str(exc)] if config.force_ocr else [],
@@ -93,7 +123,7 @@ class MarkerOCRExtractor(PageExtractor):
     def extract_page(
         self, pdf_path: Path | bytes, page_number: int, total_pages: int, config: ExtractionConfig,
     ) -> ProviderResult:
-        runtime = _authorized_runtime(config)
+        runtime = _runtime(config)
         with tempfile.TemporaryDirectory(prefix="pagewise_marker_") as directory:
             temporary = Path(directory).resolve()
             prepared = prepare_page_for_ocr(
@@ -102,11 +132,10 @@ class MarkerOCRExtractor(PageExtractor):
             )
             output = temporary / "output"
             run_bounded((
-                str(runtime.python), "-I", "-c",
-                "from marker.scripts.convert_single import convert_single_cli; convert_single_cli()",
+                str(runtime.executable),
                 str(prepared.pdf_path), "--output_format", "markdown", "--output_dir", str(output),
-                "--mode", "fast", "--force_ocr", "--paginate_output", "--page_separator", PAGE_BREAK,
-                "--keep_headers_footers", "--disable_multiprocessing", "--disable_image_extraction",
+                "--force_ocr", "--paginate_output", "--page_separator", PAGE_BREAK,
+                "--disable_multiprocessing", "--disable_image_extraction",
             ), b"", timeout=config.marker_timeout_seconds, stdout_limit=_PIPE_LIMIT, stderr_limit=_PIPE_LIMIT,
                 cwd=temporary, env=_child_env(runtime, temporary), isolate=True)
             name = prepared.pdf_path.stem

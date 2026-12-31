@@ -259,6 +259,7 @@ class ExtractionConfig:
     combined_markdown: bool = False
     marker_timeout_seconds: int = 300
     marker_accept_terms: bool = False
+    marker_executable: Path | None = None
 
     @classmethod
     def from_env(cls) -> "ExtractionConfig":
@@ -272,7 +273,7 @@ class ExtractionConfig:
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
-        for name in ("language", "ocr_model", "model_cache", "min_ocr_confidence"):
+        for name in ("language", "ocr_model", "model_cache", "min_ocr_confidence", "marker_executable"):
             if data[name] is None:
                 del data[name]
         if self.marker_timeout_seconds == 300:
@@ -330,6 +331,10 @@ class ExtractionConfig:
             raise ConfigurationError("marker_timeout_seconds must be an integer from 1 to 1800.")
         if type(self.marker_accept_terms) is not bool:
             raise ConfigurationError("marker_accept_terms must be a boolean.")
+        if self.marker_executable is not None and (
+            not isinstance(self.marker_executable, (str, Path)) or not Path(self.marker_executable).is_absolute()
+        ):
+            raise ConfigurationError("marker_executable must be an absolute path.")
         if self.text_provider == "pdfium" and self.ocr_provider == "marker":
             if (not self.force_ocr or self.fallback_enabled or self.force_fallback or self.prefer_visual_tables
                     or self.fallback_provider is not None):

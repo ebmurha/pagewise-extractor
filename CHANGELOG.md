@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev14
+
+- Use an existing Marker 1.10.2 installation and prepared cache for explicit Marker OCR.
+
 ## 1.0.0.dev13
 
 - Reject malformed Marker page separators before accepting OCR output.

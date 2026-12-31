@@ -170,8 +170,8 @@ class OCRPreprocessingTests(unittest.TestCase):
             "pagewise_extract.providers.marker_ocr.run_bounded",
             side_effect=fake_run,
         ), patch(
-            "pagewise_extract.providers.marker_ocr._authorized_runtime",
-            return_value=MarkerRuntime(Path(sys.executable), Path.cwd()),
+            "pagewise_extract.providers.marker_ocr._runtime",
+            return_value=MarkerRuntime(Path(sys.executable), Path.cwd(), Path("font.ttf")),
         ):
             result = MarkerOCRExtractor().extract_page(
                 Path("source.pdf"),
@@ -180,7 +180,7 @@ class OCRPreprocessingTests(unittest.TestCase):
                 ExtractionConfig(min_ocr_chars=5),
             )
 
-        self.assertEqual(seen_command[4], "prepared.pdf")
+        self.assertEqual(seen_command[1], "prepared.pdf")
         self.assertIn("--paginate_output", seen_command)
         self.assertIn("## Logical Page 1", result.text)
         self.assertIn("## Logical Page 2", result.text)

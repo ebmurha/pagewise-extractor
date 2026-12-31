@@ -138,7 +138,7 @@ The compatibility configuration recognizes PyMuPDF and Ollama. Ollama execution 
 
 The forced Marker configuration selects `text_provider="pdfium"`, `ocr_provider="marker"`, `force_ocr=True`, `prefer_visual_tables=False` and `fallback_provider=None`. The adapter renders only the selected physical page, optionally splits a two-up raster and prepares a lossless image-only PDF. It reports unrotated page geometry in top-left PDF points and rotated page geometry in source-raster pixels. The adapter has a per-page deadline of 300 seconds by default, configurable with `marker_timeout_seconds` from 1 through 1800 seconds. The corresponding CLI flags include `--marker-timeout-seconds`, `--marker-model-cache-dir` and `--marker-accept-terms`.
 
-Live Marker OCR is disabled in this wheel pending model-use and offline runtime qualification. Use `validate_environment(config)` or `process --validate-environment` with the selected flags to inspect provider availability. See the [isolated runtime requirements](PACKAGING.md#isolated-marker-runtime). The original distribution keeps its separate import and command.
+Select a trusted existing installation with the absolute `marker_executable` path, `marker_model_cache_dir` and `marker_accept_terms=True`. The CLI accepts `--marker-executable` for the executable path. Use `validate_environment(config)` or `process --validate-environment` with the selected flags to inspect provider availability. See the [existing runtime and cache requirements](PACKAGING.md#reuse-an-existing-marker-installation). The original distribution keeps its separate import and command.
 
 ## Providers
 

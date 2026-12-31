@@ -16,7 +16,7 @@ from pagewise_extract import ExtractionConfig, process_pdf, validate_environment
 from pagewise_extract.markdown import page_filename
 from pagewise_extract.preprocessing import prepare_page_for_ocr
 from pagewise_extract.providers import subprocesses
-from pagewise_extract.providers.marker_ocr import MARKER_VERSION, PAGE_BREAK, MarkerRuntime, _logical_page_headings
+from pagewise_extract.providers.marker_ocr import MARKER_VERSION, PAGE_BREAK, _MODEL_REVISIONS, _logical_page_headings
 from pagewise_extract.providers.subprocesses import CommandFailure, run_bounded
 from test_document import NOTICE, synthetic_pdf
 
@@ -133,35 +133,48 @@ class MarkerTests(unittest.TestCase):
                 _logical_page_headings(text, pages)
             self.assertEqual(caught.exception.reason, "invalid_output")
 
-    def test_runtime_is_selected_read_only_and_stays_disabled(self):
+    def existing_runtime(self, root):
+        installation = root / "installation"
+        binary = installation / ("Scripts/marker_single.exe" if os.name == "nt" else "bin/marker_single")
+        packages = installation / ("Lib/site-packages" if os.name == "nt" else "lib/python3.12/site-packages")
+        binary.parent.mkdir(parents=True)
+        binary.touch(mode=0o700)
+        for name, version in (("marker_pdf", MARKER_VERSION), ("surya_ocr", "0.17.1")):
+            metadata = packages / f"{name}-{version}.dist-info"
+            metadata.mkdir(parents=True)
+            (metadata / "METADATA").write_text(f"Name: {name}\nVersion: {version}\n", encoding="utf-8")
+        cache = root / "models"
+        for revision in _MODEL_REVISIONS:
+            model = cache / revision
+            model.mkdir(parents=True)
+            (model / "manifest.json").write_text('{"files":["file"]}', encoding="utf-8")
+            (model / "file").write_bytes(b"placeholder")
+        font = cache / "GoNotoCurrent-Regular.ttf"
+        font.write_bytes(b"placeholder")
+        return replace(FORCED, marker_executable=binary, marker_model_cache_dir=cache, marker_accept_terms=True)
+
+    def test_runtime_is_selected_read_only_with_explicit_opt_in(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            venv = root / "runtime"
-            binary = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-            packages = venv / ("Lib/site-packages" if os.name == "nt" else "lib/python3.12/site-packages")
-            binary.parent.mkdir(parents=True)
-            binary.touch()
-            (venv / "pyvenv.cfg").touch()
-            for name, version in (("marker_pdf", "2.2.1"), ("indra_ocr", "1.2.0"), ("surya_ocr", "0.24.0")):
-                metadata = packages / f"{name}-{version}.dist-info"
-                metadata.mkdir(parents=True)
-                (metadata / "METADATA").write_text(f"Name: {name}\nVersion: {version}\n", encoding="utf-8")
+            config = self.existing_runtime(root)
             before = sorted(root.rglob("*"))
-            config = replace(FORCED, marker_model_cache_dir=root, marker_accept_terms=True)
             report = validate_environment(config)
-            self.assertFalse(report.providers["marker"].available)
-            self.assertIn("qualification", report.fatal_blockers[0])
-            self.assertEqual(sorted(root.rglob("*")), before)
+            self.assertFalse(report.has_fatal_errors)
+            self.assertTrue(report.providers["marker"].available)
+            self.assertFalse(validate_environment(replace(config, marker_accept_terms=False)).providers["marker"].available)
             self.assertNotIn("marker_accept_terms", FORCED.to_dict())
             self.assertNotIn("marker_timeout_seconds", FORCED.to_dict())
             command = [sys.executable, "-B", "-m", "pagewise_extract.cli", "process", "--validate-environment",
                        "--text-provider", "pdfium", "--ocr-provider", "marker", "--force-ocr",
                        "--no-visual-tables", "--fallback-provider", "none", "--marker-accept-terms",
-                       "--marker-timeout-seconds", "10", "--marker-model-cache-dir", str(root), "--format", "json"]
+                       "--marker-timeout-seconds", "10", "--marker-model-cache-dir", str(config.marker_model_cache_dir),
+                       "--marker-executable", str(config.marker_executable), "--format", "json"]
             response = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=10)
-            self.assertEqual(response.returncode, 4, response.stderr)
-            self.assertIn("qualification", json.dumps(json.loads(response.stdout)))
+            self.assertEqual(response.returncode, 0, response.stderr)
+            self.assertTrue(json.loads(response.stdout)["providers"]["marker"]["available"])
             self.assertEqual(sorted(root.rglob("*")), before)
+            (config.marker_model_cache_dir / _MODEL_REVISIONS[0] / "file").unlink()
+            self.assertFalse(validate_environment(config).providers["marker"].available)
 
     def test_raster_pdf_is_lossless_with_rotated_crop(self):
         try:
@@ -210,12 +223,14 @@ class MarkerTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            config = self.existing_runtime(root)
             pdf = root / "source.pdf"
             pdf.write_bytes(synthetic_pdf(*[(NOTICE, False)] * 3))
             work = []
 
             def controlled(argv, payload, **settings):
                 work.append(settings["cwd"])
+                self.assertEqual(Path(argv[0]), config.marker_executable)
                 self.assertIn("--disable_multiprocessing", argv)
                 self.assertIn("--disable_image_extraction", argv)
                 output = argv[argv.index("--output_dir") + 1]
@@ -223,10 +238,9 @@ class MarkerTests(unittest.TestCase):
                 return run_bounded((sys.executable, "-I", "-c", child, output, malformed), payload, **settings)
 
             with (patch.dict(os.environ, {"PAGEWISE_FAKE_SECRET": "secret"}),
-                  patch(f"{ADAPTER}._authorized_runtime", return_value=MarkerRuntime(Path(sys.executable), root)),
                   patch(f"{ADAPTER}.run_bounded", side_effect=controlled),
                   patch("pagewise_extract.api.PyMuPDFTextExtractor.extract_page") as native):
-                first = process_pdf(pdf, root / "out", config=FORCED)
+                first = process_pdf(pdf, root / "out", config=config)
                 self.assertEqual(first.failed_pages, [2])
                 pages = [first.output_dir / page_filename(number) for number in range(1, 4)]
                 successful = {path: path.stat().st_mtime_ns for path in pages if "Accepted" in path.read_text("utf-8")}
@@ -236,7 +250,7 @@ class MarkerTests(unittest.TestCase):
                 self.assertIn("invalid_output", progress)
                 self.assertNotIn(PAGE_BREAK, pages[1].read_text("utf-8"))
                 self.assertIn(MARKER_VERSION, progress)
-                second = process_pdf(pdf, root / "out", config=FORCED)
+                second = process_pdf(pdf, root / "out", config=config)
                 self.assertEqual(second.status, "ok")
                 self.assertEqual(len(work), 4)
                 self.assertEqual({path: path.stat().st_mtime_ns for path in successful}, successful)

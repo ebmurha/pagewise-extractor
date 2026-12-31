@@ -23,7 +23,8 @@ def add_processing_arguments(parser):
     parser.add_argument("--output-root", default="output", help="Directory where extraction outputs are written")
     parser.add_argument("--ollama-model", default="deepseek-ocr", help="Ollama model used for fallback OCR")
     parser.add_argument("--ollama-endpoint", default=None, help="Optional Ollama endpoint/host")
-    parser.add_argument("--marker-model-cache-dir", type=Path, help="Root of the isolated Marker runtime and cache")
+    parser.add_argument("--marker-model-cache-dir", type=Path, help="Existing Marker model cache directory")
+    parser.add_argument("--marker-executable", type=Path, help="Absolute path to an existing marker_single executable")
     parser.add_argument("--marker-timeout-seconds", type=int, default=300, help="Marker subprocess deadline per page")
     parser.add_argument("--marker-accept-terms", action="store_true", help="Record acceptance of Marker model terms")
     parser.add_argument("--force-ocr", action="store_true", help="Skip embedded text extraction and use OCR")
@@ -74,6 +75,7 @@ def processing_config(args) -> ExtractionConfig:
         marker_model_cache_dir=args.marker_model_cache_dir,
         marker_timeout_seconds=args.marker_timeout_seconds,
         marker_accept_terms=args.marker_accept_terms,
+        marker_executable=args.marker_executable,
         ollama_model=args.ollama_model,
         ollama_endpoint=args.ollama_endpoint,
         render_dpi=args.render_dpi,
@@ -137,7 +139,7 @@ def _format_environment_report(report: EnvironmentReport) -> str:
     if report.missing_binaries:
         lines.append("install hints:")
         if "marker_single" in report.missing_binaries:
-            lines.append("- marker_single: place the pinned Marker installation in the isolated runtime.")
+            lines.append("- marker_single: select an existing Marker installation with --marker-executable.")
         if "ollama" in report.missing_binaries:
             lines.append("- ollama: install Ollama and ensure the ollama executable is on PATH.")
         if "pdftoppm" in report.missing_binaries:
