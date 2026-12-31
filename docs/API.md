@@ -121,6 +121,8 @@ In Python, `pagewise_extract.providers.docling.normalize_docling(result, source_
 
 Structured JSON includes selected `layout_artifacts` in producer order. Available boxes use top-left PDF page points. Tables expose half-open row and column cell spans, header flags, and a rectangular rows projection when the original cells support it. Missing geometry or projections are explicit. The result uses the same page references, Markdown serialization and export helpers as other providers.
 
+The `in_page_text` artifact flag identifies content already included in the serialized page text. Markdown exports retain its layout annotation without repeating the body text.
+
 Install an adapter that declares a no-argument factory in the `pagewise_extract.providers` entry-point group, or pass an adapter object in the `providers` mapping keyed by its ID. Select it with `ExtractOptions(provider="my-adapter")` or use `--provider my-adapter` for an installed adapter. `doctor` lists installed entry points without importing them.
 
 A compatible adapter declares `id`, `version`, `contract_version="1"`, `input_types` (MIME types), and `capabilities` (for example `("text",)`). Its `validate(options)` returns a `ProviderCapability` from `pagewise_extract.models`, and its `extract(request)` returns a `ProviderResult`. The request carries source bytes, MIME type, SHA-256, requested capabilities and typed options. A PDF adapter supplies consecutive physical page references starting at page 1, with empty spans for known unresolved or failed pages. For an existing result, call `normalize_result()` with the source identity, provider ID and version to validate and normalize its text and references.

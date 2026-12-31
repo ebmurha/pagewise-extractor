@@ -1,6 +1,7 @@
 """Markdown output helpers."""
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from .exceptions import ConfigurationError
@@ -63,11 +64,14 @@ def _supplement(result, page, content):
                 or artifact.kind == "logical_page"):
             continue
         text = artifact.text.strip() if isinstance(artifact.text, str) else ""
-        key = (artifact.kind, text) if text else (artifact.kind, tuple(artifact.bbox or ()))
+        represented = artifact.metadata.get("in_page_text") is True
+        if represented:
+            key = (artifact.kind, artifact.metadata.get("item_id"))
+        else:
+            key = (artifact.kind, text or tuple(artifact.bbox or ()))
         if key not in seen:
             seen.add(key)
-            artifacts.append(artifact if not text or text not in content else
-                             LayoutArtifact(artifact.kind, artifact.page_number, artifact.bbox))
+            artifacts.append(replace(artifact, text=None) if represented or (text and text in content) else artifact)
     return artifacts
 
 

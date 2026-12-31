@@ -132,6 +132,8 @@ def normalize_layout(artifacts, refs, text, *, structured):
         )):
             raise ProviderError("Invalid layout page dimensions.")
         item_id, order = meta.get("item_id"), meta.get("order")
+        if "in_page_text" in meta and (type(meta["in_page_text"]) is not bool or item_id is None):
+            raise ProviderError("Invalid layout text coverage evidence.")
         if item_id is not None or order is not None:
             if (not isinstance(item_id, str) or not item_id or len(item_id) > 128
                     or not item_id.isprintable() or item_id in identities

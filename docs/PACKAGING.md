@@ -1,6 +1,6 @@
 # Packaging
 
-The development distribution is `pagewise-extract` at `1.0.0.dev6`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
+The development distribution is `pagewise-extract` at `1.0.0.dev7`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
 
 Build a local wheel from the repository root.
 
@@ -12,11 +12,11 @@ python -m build --wheel
 In an isolated environment outside the checkout, install the wheel and check the command. Replace the example wheel path with your local artifact path.
 
 ```sh
-python -m pip install path/to/pagewise_extract-1.0.0.dev6-py3-none-any.whl
+python -m pip install path/to/pagewise_extract-1.0.0.dev7-py3-none-any.whl
 pagewise-extract doctor
 ```
 
-Install `"path/to/pagewise_extract-1.0.0.dev6-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
+Install `"path/to/pagewise_extract-1.0.0.dev7-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
 
 Install the `preprocessing` extra for raster preparation with Pillow and NumPy. Install both extras as `[ocr,preprocessing]` to combine raster preparation with Pagewise OCR.
 
@@ -24,7 +24,7 @@ Install the `images` extra for PNG output from PDF image decoding, page renders,
 
 ### Docling CPU layout
 
-Install the optional `docling` extra with CPU PyTorch wheels. For example, use `uv pip install --torch-backend cpu "path/to/pagewise_extract-1.0.0.dev6-py3-none-any.whl[docling]"` in a dedicated environment.
+Install the optional `docling` extra with CPU PyTorch wheels. For example, use `uv pip install --torch-backend cpu "path/to/pagewise_extract-1.0.0.dev7-py3-none-any.whl[docling]"` in a dedicated environment.
 
 Prepare these files in a local directory and pass that directory as `provider_config.artifacts_path`. Pagewise verifies the files against the listed revisions before conversion.
 

@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev7
+
+- Derive Docling capability evidence from retained layout and tables.
+- Keep each rendered Docling text block in its page text once when exporting Markdown.
+
 ## 1.0.0.dev6
 
 - Add an optional CPU Docling provider for PDF layout and table structure.

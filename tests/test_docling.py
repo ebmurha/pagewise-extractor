@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from pagewise_extract import (
     ConfigurationError, DependencyMissingError, ExtractOptions, ImageOptions, ProviderError,
-    UnsupportedCapabilityError, extract, normalize_result, to_markdown,
+    UnsupportedCapabilityError, export_result, extract, normalize_result, to_markdown, to_page_markdown,
 )
 from pagewise_extract.cli import _options, build_parser
 from pagewise_extract.document import compute_sha256
@@ -133,7 +133,9 @@ class PrecomputedDoclingTests(unittest.TestCase):
         self.assertEqual(entry.metadata["cells"][0]["column_end"], 2)
 
     def test_unattributed_cross_page_item_never_duplicates_text(self):
-        from docling_core.types.doc import BoundingBox, DocItemLabel, DoclingDocument, ProvenanceItem, Size
+        from docling_core.types.doc import (
+            BoundingBox, DocItemLabel, DoclingDocument, ProvenanceItem, Size, TableCell, TableData,
+        )
 
         doc = DoclingDocument(name="generated")
         bbox = BoundingBox(l=0, t=0, r=20, b=10)
@@ -143,11 +145,56 @@ class PrecomputedDoclingTests(unittest.TestCase):
         ambiguous = doc.add_text(label=DocItemLabel.TEXT, text="Ambiguous", prov=provenances[0])
         ambiguous.prov.append(provenances[1])
         doc.add_text(label=DocItemLabel.TEXT, text="Usable neighbor", prov=provenances[2])
-        result = normalize_docling(doc, source_sha256=SHA, provider_version="2.150.1", pagewise=True,
-                                   requested_capabilities=("text", "layout"))
+        def add_table(provenance, label):
+            doc.add_table(
+                data=TableData(num_rows=1, num_cols=1, table_cells=[
+                    TableCell(text=label, start_row_offset_idx=0, end_row_offset_idx=1,
+                              start_col_offset_idx=0, end_col_offset_idx=1, row_span=1, col_span=1),
+                ]),
+                prov=provenance,
+            )
+
+        add_table(provenances[0], "Discarded table")
+        result = normalize_docling(doc, source_sha256=SHA, provider_version="2.150.1", pagewise=True)
         self.assertEqual([p.status for p in result.page_refs], ["quality_unresolved", "quality_unresolved", "ok"])
         self.assertNotIn("Ambiguous", result.text)
         self.assertIn("Usable neighbor", result.text)
+        self.assertEqual(result.used_capabilities, ["text", "layout"])
+        self.assertIn("docling_tables_unverified", [warning.code for warning in result.warnings])
+        self.assertEqual([artifact.page_number for artifact in result.layout_artifacts], [3])
+
+        add_table(provenances[2], "Retained table")
+        result = normalize_docling(doc, source_sha256=SHA, provider_version="2.150.1", pagewise=True)
+        self.assertEqual(result.used_capabilities, list(REQUESTED))
+        table, = (artifact for artifact in result.layout_artifacts if artifact.kind == "table")
+        self.assertEqual((table.page_number, table.rows), (3, [["Retained table"]]))
+        self.assertNotIn("Discarded table", result.text)
+
+    def test_markdown_exports_serialize_escaped_and_multiline_blocks_once(self):
+        from tempfile import TemporaryDirectory
+        from docling_core.types.doc import BoundingBox, DocItemLabel, DoclingDocument, ProvenanceItem, Size
+
+        doc = DoclingDocument(name="generated")
+        doc.add_page(page_no=1, size=Size(width=200, height=300))
+        prov = ProvenanceItem(page_no=1, bbox=BoundingBox(l=0, t=0, r=50, b=30), charspan=(0, 4))
+        doc.add_text(label=DocItemLabel.TEXT, text="Policy ID_42", prov=prov)
+        doc.add_text(label=DocItemLabel.TEXT, text="Unique first line\nUnique second line", prov=prov)
+        result = normalize_docling(doc, source_sha256=SHA, provider_version="2.150.1",
+                                   requested_capabilities=("text", "layout"))
+        self.assertEqual(result.layout_artifacts[0].text, "Policy ID_42")
+        result.layout_artifacts.append(LayoutArtifact("caption", 1, text="Supplemental caption"))
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "export"
+            export_result(result, out, markdown=True, pages=True)
+            combined = (out / "document.md").read_text(encoding="utf-8")
+            page = (out / "page_0001.md").read_text(encoding="utf-8")
+        self.assertEqual(combined, to_markdown(result))
+        self.assertEqual(page, to_page_markdown(result, 1))
+        for output in (combined, page):
+            for fragment in ("Policy ID", "Unique first line", "Unique second line", "Supplemental caption"):
+                self.assertEqual(output.count(fragment), 1)
+            self.assertIn("## Layout Artifacts", output)
+            self.assertIn("bbox=", output)
 
 
 @unittest.skipUnless(ARTIFACTS, "requires explicitly prepared Docling CPU models")

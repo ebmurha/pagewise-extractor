@@ -16,7 +16,9 @@ def map_docling(
     analyzed_tables=False, analyzed_layout=False, live=False,
 ):
     try:
+        from docling_core.transforms.serializer.markdown import MarkdownDocSerializer, MarkdownParams
         from docling_core.types.doc import DocItem, DoclingDocument, ImageRefMode, TableItem
+        from docling_core.types.doc.document import DOCUMENT_TOKENS_EXPORT_LABELS
     except ImportError:
         raise DependencyMissingError("Install docling-core to normalize a Docling document.") from None
     if (not isinstance(source_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha256)
@@ -58,7 +60,7 @@ def map_docling(
 
     content_pages = set()
     artifacts = []
-    table_count = layout_count = cell_count = 0
+    cell_count = 0
     mapped_text_chars = 0
     try:
         for order, (item, _) in enumerate(document.iterate_items(), 1):
@@ -100,13 +102,9 @@ def map_docling(
             if is_table:
                 if "tables" in requested:
                     artifact = _artifact(item, order, number, sizes.get(number), text=None)
-                    if _table(item.data, artifact, sizes.get(number)):
-                        table_count += 1
-                    else:
-                        findings.add("docling_table_structure_incomplete")
+                    _table(item.data, artifact, sizes.get(number))
                     artifacts.append(artifact)
             elif "layout" in requested:
-                layout_count += 1
                 artifacts.append(_artifact(item, order, number, sizes.get(number), text))
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError):
         raise ProviderError("Docling returned invalid item or page metadata.") from None
@@ -116,6 +114,7 @@ def map_docling(
         raise ProviderError("Docling supplied no physical PDF page references.")
     refs = []
     texts = []
+    serialized_items = {}
     offset = 0
     for page in range(1, total + 1):
         status, reasons = "quality_unresolved", []
@@ -130,10 +129,16 @@ def map_docling(
             reasons = ["docling_page_text_unverified"]
         else:
             try:
-                text = document.export_to_markdown(
-                    page_no=page, image_mode=ImageRefMode.PLACEHOLDER, image_placeholder="",
-                    enable_chart_tables=False, include_annotations=False, include_picture_classification=False,
-                ).replace("\r\n", "\n").replace("\r", "\n").strip()
+                serialized = MarkdownDocSerializer(
+                    doc=document,
+                    params=MarkdownParams(
+                        pages={page}, labels=DOCUMENT_TOKENS_EXPORT_LABELS,
+                        image_mode=ImageRefMode.PLACEHOLDER, image_placeholder="",
+                        enable_chart_tables=False, include_annotations=False, include_picture_classification=False,
+                    ),
+                ).serialize()
+                text = serialized.text.replace("\r\n", "\n").replace("\r", "\n").strip()
+                serialized_items[page] = {item.self_ref for item in serialized.get_unique_doc_items()}
             except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError):
                 raise ProviderError("Docling could not serialize the supplied page contents.") from None
             if text:
@@ -149,22 +154,35 @@ def map_docling(
     usable = any(texts)
     if not usable and errors:
         raise ProviderError("Docling failed without usable output.")
+    accepted_pages = {ref.page_number for ref in refs if ref.status == "ok"}
+    discarded = {"tables" if artifact.kind == "table" else "layout"
+                 for artifact in artifacts if artifact.page_number not in accepted_pages}
+    artifacts = [artifact for artifact in artifacts if artifact.page_number in accepted_pages]
+    for artifact in artifacts:
+        if artifact.metadata["item_id"] in serialized_items[artifact.page_number]:
+            artifact.metadata["in_page_text"] = True
+    tables = [artifact for artifact in artifacts if artifact.kind == "table"]
+    if any("cells" not in artifact.metadata for artifact in tables):
+        findings.add("docling_table_structure_incomplete")
+
     complete = not findings
     used = {"text"} if usable else set()
     if "layout" in requested:
-        if layout_count or (analyzed_layout and complete):
+        if any(artifact.kind != "table" for artifact in artifacts) or (
+            analyzed_layout and complete and "layout" not in discarded
+        ):
             used.add("layout")
         else:
             findings.add("docling_layout_unverified")
     if "tables" in requested:
-        if (table_count or (analyzed_tables and complete)) and "docling_table_structure_incomplete" not in findings:
+        verified_empty = analyzed_tables and complete and "tables" not in discarded
+        if (tables or verified_empty) and "docling_table_structure_incomplete" not in findings:
             used.add("tables")
         else:
             findings.add("docling_tables_unverified")
     if any(ref.status != "ok" for ref in refs):
         findings.add("docling_pages_unresolved")
     status = ("partial_failure" if findings else "ok") if usable else "quality_unresolved"
-    artifacts = [artifact for artifact in artifacts if artifact.page_number not in uncertain_pages]
     return ProviderResult(
         "\n\n".join(texts), status, page_refs=refs, layout_artifacts=artifacts,
         warnings=[Diagnostic(code, "Docling reported incomplete evidence.") for code in sorted(findings)],
@@ -258,7 +276,7 @@ def _table(data, artifact, size):
     rows, columns = data.num_rows, data.num_cols
     if not data.table_cells and rows == columns == 0:
         artifact.metadata["rows_projection"] = "structure_unavailable"
-        return False
+        return
     if (type(rows) is not int or type(columns) is not int or rows <= 0 or columns <= 0
             or rows * columns > MAX_CELLS):
         raise ProviderError("Docling returned invalid table dimensions.")
@@ -282,10 +300,9 @@ def _table(data, artifact, size):
         })
     if not cells:
         artifact.metadata["rows_projection"] = "structure_unavailable"
-        return False
+        return
     regular = regular and len(projection) == rows * columns
     artifact.metadata.update(row_count=rows, column_count=columns, cells=cells,
                              rows_projection="complete" if regular else "unavailable")
     if regular:
         artifact.rows = [[projection[(r, c)] for c in range(columns)] for r in range(rows)]
-    return True
