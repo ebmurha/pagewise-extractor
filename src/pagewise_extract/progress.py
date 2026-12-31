@@ -17,6 +17,7 @@ from .models import PageExtractionResult
 
 SCHEMA_VERSION = "1.0"
 PROGRESS_FILE_NAME = "progress.json"
+COMBINED_FILE_NAME = "document.md"
 MAX_PROGRESS_BYTES = 32 * 1024 * 1024
 MAX_MARKDOWN_BYTES = 16 * 1024 * 1024
 
@@ -34,7 +35,7 @@ def atomic_write_json(path: Path, data: dict[str, Any], run_id: str) -> None:
     atomic_write_file(path, payload, MAX_PROGRESS_BYTES, replace=True)
 
 
-def atomic_write_file(path: Path, payload: bytes, limit: int, *, replace: bool = False) -> None:
+def atomic_write_file(path: Path, payload: bytes, limit: int, *, replace: bool = False, expected=None) -> None:
     if len(payload) > limit:
         raise ProgressError("Processing output exceeds its file size limit.")
     temporary = None
@@ -48,7 +49,9 @@ def atomic_write_file(path: Path, payload: bytes, limit: int, *, replace: bool =
             os.fsync(stream.fileno())
         _plain_parents(path.parent)
         if replace:
-            if os.path.lexists(path):
+            if expected is not None:
+                verify_artifact(path, expected, limit)
+            elif os.path.lexists(path):
                 _plain_file(path)
             os.replace(temporary, path)
         elif os.name == "nt":
@@ -185,9 +188,7 @@ def page_progress_record(page: PageExtractionResult, payload: bytes) -> dict[str
         "status": page.status,
         "characters": page.characters,
         "duration_seconds": page.duration_seconds,
-        "output_file": str(page.output_file),
-        "output_bytes": len(payload),
-        "output_sha256": hashlib.sha256(payload).hexdigest(),
+        **artifact_record(page.output_file, payload),
         "processed_at": utc_now().isoformat(),
         "final_provider": page.final_provider,
         "fallback_used": page.fallback_used,
@@ -195,3 +196,18 @@ def page_progress_record(page: PageExtractionResult, payload: bytes) -> dict[str
         "layout_artifacts": [artifact.to_dict() for artifact in page.layout_artifacts],
         **({"error": page.error} if page.error else {}),
     }
+
+
+def artifact_record(path: Path, payload: bytes) -> dict[str, Any]:
+    return {"output_file": str(path), "output_bytes": len(payload),
+            "output_sha256": hashlib.sha256(payload).hexdigest()}
+
+
+def verify_artifact(path: Path, record: dict[str, Any], limit: int = MAX_MARKDOWN_BYTES) -> bytes:
+    size, digest = record.get("output_bytes"), record.get("output_sha256")
+    if record.get("output_file") != str(path) or type(size) is not int or not 0 < size <= limit:
+        raise ProgressError("Invalid processing artifact path or size. Use a separate run.")
+    payload = read_output(path, limit)
+    if len(payload) != size or hashlib.sha256(payload).hexdigest() != digest:
+        raise ProgressError("Processing artifact bytes do not match the checkpoint. Use a separate run.")
+    return payload

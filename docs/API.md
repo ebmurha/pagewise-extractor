@@ -126,7 +126,11 @@ result = process_pdf(Path("source.pdf"), Path("output"), config=config)
 pagewise-extract process source.pdf --output-root output --text-provider pdfium --ocr-provider none --no-visual-tables --no-fallback --format json
 ```
 
-Pagewise stores physical page files such as `page_0001.md` and `progress.json` under the input SHA-256. Add `--separate-runs` to use a distinct child directory for each run. Run IDs are portable ASCII filename segments. Each committed page is recorded with its size and SHA-256. Matching completed runs can be reused after artifact verification. Existing incomplete, incompatible, or changed output requires a separate run. `--fail-fast` stops after the first failed page. Exit 3 reports a recorded partial or failed run, and exit 4 reports dependency, lock, or progress failures.
+Pagewise stores physical page files such as `page_0001.md` and `progress.json` under the input SHA-256. Add `--separate-runs` to use a distinct child directory for each run. Run IDs are portable ASCII filename segments. Each committed page is recorded with its size and SHA-256.
+
+Repeat the same request to retry failed or unattempted pages in a verified run. With separate runs, repeat the original explicit run ID. Successful page files and completed runs are reused after artifact verification. Checkpoints must match the exact extractor version, source, and configuration. Missing or changed files, uncommitted output, and older manifests require a separate run. `--fail-fast` stops after the first failed page in the current invocation. Exit 3 reports a recorded partial or failed run, and exit 4 reports dependency, lock, or progress failures.
+
+Set `combined_markdown=True` or pass `--combined-markdown` on the first invocation to also write `document.md`. Pagewise rebuilds it at finalization from verified physical page files and includes a marker for each unattempted page. The 16 MiB output limit applies to the combined file. While a retry is running or interrupted, a previously committed combined file is a snapshot of the preceding finalized state. Check `progress.json` for current status.
 
 With the `ocr` extra and prepared models, select `ocr_provider="rapidocr"` or `--ocr-provider rapidocr`. `force_ocr` selects OCR for every page. Set `detect_two_up=False` or `--no-two-up-detection` to disable automatic region preparation. A scan without usable text is held. A verified blank page has zero characters and an explicit blank marker.
 

@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev10
+
+- Resume verified processing runs by retrying only failed and unattempted physical pages.
+- Optionally rebuild combined Markdown from the committed page files.
+
 ## 1.0.0.dev9
 
 - Reject endpoint credentials before writing processing output, including when fallback is disabled.

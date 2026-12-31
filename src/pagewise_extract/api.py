@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
+import json
 import logging
 import math
 import os
@@ -26,8 +26,9 @@ from .layout import normalize_layout
 from .markdown import _failure_body, _inert_source_markup, _page_body, page_filename
 from .models import ExtractionResult, LayoutArtifact, PageExtractionResult, PageReference, ProviderAttempt, ProviderResult
 from .progress import (
-    MAX_MARKDOWN_BYTES, PROGRESS_FILE_NAME, SCHEMA_VERSION, _plain_parents, atomic_write_file, atomic_write_json,
-    build_baseline_progress, load_progress, page_progress_record, progress_matches, read_output, utc_now,
+    COMBINED_FILE_NAME, MAX_MARKDOWN_BYTES, PROGRESS_FILE_NAME, SCHEMA_VERSION, _plain_parents, artifact_record,
+    atomic_write_file, atomic_write_json, build_baseline_progress, load_progress, page_progress_record,
+    progress_matches, utc_now, verify_artifact,
 )
 from .providers.marker_ocr import MarkerOCRExtractor
 from .providers.ollama_vision import OllamaVisionExtractor
@@ -88,20 +89,21 @@ def process_pdf(
             provider = PDFiumProvider()
             options = config.local_options()
             with provider.open_pages(content, options) as (document, total, deadline):
-                def outcomes(report):
+                def outcomes(report, selected):
                     capability = report.providers.get("rapidocr")
                     unavailable = capability is not None and not capability.available
                     effective = replace(options, ocr="never", preprocessing=None) if unavailable else options
                     provider.validate(effective)
-                    for item in provider.iter_pages(document, total, effective, deadline):
+                    for item in provider.iter_pages(document, total, effective, deadline, selected=selected):
                         yield _local_page(item, config, unavailable)
 
                 return _persist(source, root, source_hash, total, config, explicit_run_id, identifier,
                                 existing, outcomes, logger)
         total = get_total_pages(content)
 
-        def outcomes(report):
-            return iter_physical_pages(total, lambda number: _legacy_page(source, number, total, config, report))
+        def outcomes(report, selected):
+            return iter_physical_pages(total, lambda number: _legacy_page(source, number, total, config, report),
+                                       selected=selected)
 
         return _persist(source, root, source_hash, total, config, explicit_run_id, identifier,
                         existing, outcomes, logger)
@@ -115,57 +117,56 @@ def get_total_pages(content: bytes) -> int:
 def _persist(source, root, source_hash, total, config, explicit_id, identifier, existing, outcomes, logger):
     config_hash = config.hash()
     progress_path = root / PROGRESS_FILE_NAME
+    pages = {}
     if existing is not None:
         if not config.resume or not progress_matches(
             existing, input_pdf=source, input_sha256=source_hash, total_pages=total,
             config_hash=config_hash, extractor_version=EXTRACTOR_VERSION,
-        ) or existing.get("config_used") != config.to_dict():
-            raise ProgressError("Existing processing output does not match this run.")
-        started, completed, pages = _verify_complete(existing, root, total, explicit_id)
-        return ExtractionResult(
-            source, root, progress_path, EXTRACTOR_VERSION, source_hash, total, pages, [], "ok",
-            existing["run_id"], SCHEMA_VERSION, started, completed, config_hash, config,
-        )
-    if _directory_names(root) != {_LOCK_NAME}:
-        raise ProgressError("The processing directory contains uncommitted or unrelated files.")
-    report = validate_environment(config)
-    if report.has_fatal_errors:
-        raise DependencyMissingError(report.summary)
-
-    started = utc_now()
-    progress = build_baseline_progress(
-        input_pdf=source, input_sha256=source_hash, total_pages=total, extractor_version=EXTRACTOR_VERSION,
-        config=config, config_hash=config_hash, run_id=identifier, started_at=started,
-    )
-    committed = None
-    pages = []
-    failures = []
-    try:
-        atomic_write_json(progress_path, progress, identifier)
-        committed = progress
-        for page in outcomes(report):
-            path = root / page_filename(page.number)
-            body = (_failure_body(page.number, page.error) if page.error else
-                    _page_body(page.number, page.text, page.artifacts))
-            if config.text_provider == "pdfium":
-                body = _inert_source_markup(body)
-            try:
-                payload = body.encode("utf-8")
-            except UnicodeError:
-                raise ProgressError("Page Markdown contains invalid Unicode.") from None
-            atomic_write_file(path, payload, MAX_MARKDOWN_BYTES)
-            result = PageExtractionResult(
-                page.number, page.status, path, page.characters, page.duration,
-                page.attempts[-1].provider if page.status != "failed" and page.attempts else None,
-                any(attempt.provider == "ollama" and attempt.status != "skipped" for attempt in page.attempts),
-                page.attempts, page.artifacts, page.error,
+        ):
+            raise ProgressError("Existing processing output does not match this run. Use a separate run.")
+        started, completed, pages = _verify_checkpoint(existing, root, total, explicit_id, config)
+        identifier = existing["run_id"]
+        if existing["status"] == "ok":
+            return ExtractionResult(
+                source, root, progress_path, EXTRACTOR_VERSION, source_hash, total, list(pages.values()), [], "ok",
+                identifier, SCHEMA_VERSION, started, completed, config_hash, config,
             )
-            pages.append(result)
+    elif _directory_names(root) != {_LOCK_NAME}:
+        raise ProgressError("The processing directory contains uncommitted or unrelated files.")
+
+    selected = [number for number in range(1, total + 1) if number not in pages or pages[number].status == "failed"]
+    committed = existing
+    failures = {number for number, page in pages.items() if page.status == "failed"}
+    try:
+        if selected:
+            report = validate_environment(config)
+            if report.has_fatal_errors:
+                raise DependencyMissingError(report.summary)
+
+        if existing is None:
+            started = utc_now()
+            running = build_baseline_progress(
+                input_pdf=source, input_sha256=source_hash, total_pages=total, extractor_version=EXTRACTOR_VERSION,
+                config=config, config_hash=config_hash, run_id=identifier, started_at=started,
+            )
+        else:
+            running = {**existing, "status": "running", "completed_at": None}
+        atomic_write_json(progress_path, running, identifier)
+        committed = running
+
+        results = outcomes(report, selected) if selected else ()
+        for page in results:
+            previous = committed["pages"].get(str(page.number))
+            result, payload = _commit_page(root, config, page, previous)
+            pages[page.number] = result
             if result.status == "failed":
-                failures.append(result.page_number)
+                failures.add(page.number)
+            else:
+                failures.discard(page.number)
+            records = {**committed["pages"], str(result.page_number): page_progress_record(result, payload)}
             checkpoint = {
-                **committed, "last_completed_page": result.page_number, "failed_pages": failures.copy(),
-                "pages": {**committed["pages"], str(result.page_number): page_progress_record(result, payload)},
+                **committed, "last_completed_page": max(committed["last_completed_page"], result.page_number),
+                "failed_pages": sorted(failures), "pages": {key: records[key] for key in sorted(records, key=int)},
             }
             atomic_write_json(progress_path, checkpoint, identifier)
             committed = checkpoint
@@ -177,24 +178,75 @@ def _persist(source, root, source_hash, total, config, explicit_id, identifier, 
             )
             if config.fail_fast and result.status == "failed":
                 break
+
+        status = _recorded_status(total, len(pages), len(failures))
+        final = {**committed, "status": status}
+        if config.combined_markdown:
+            final["combined_markdown"] = _publish_combined(root, total, committed)
         completed = utc_now()
-        status = "ok" if not failures and len(pages) == total else (
-            "partial_failure" if len(pages) > len(failures) else "failed"
-        )
-        atomic_write_json(progress_path, {**committed, "completed_at": completed.isoformat(), "status": status},
-                          identifier)
+        final["completed_at"] = completed.isoformat()
+        atomic_write_json(progress_path, final, identifier)
     except KeyboardInterrupt:
         if committed is not None:
             try:
-                atomic_write_json(progress_path, {**committed, "status": "interrupted"}, identifier)
+                interrupted = {**committed, "status": "interrupted", "completed_at": None}
+                atomic_write_json(progress_path, interrupted, identifier)
             except (Exception, KeyboardInterrupt):
                 pass
         raise
 
     return ExtractionResult(
-        source, root, progress_path, EXTRACTOR_VERSION, source_hash, total, pages, failures, status,
-        identifier, SCHEMA_VERSION, started, completed, config_hash, config,
+        source, root, progress_path, EXTRACTOR_VERSION, source_hash, total, [pages[n] for n in sorted(pages)],
+        sorted(failures), status, identifier, SCHEMA_VERSION, started, completed, config_hash, config,
     )
+
+
+def _recorded_status(total, recorded, failed):
+    if recorded == total and not failed:
+        return "ok"
+    return "partial_failure" if recorded > failed else "failed"
+
+
+def _commit_page(root, config, page, previous):
+    path = root / page_filename(page.number)
+    body = (_failure_body(page.number, page.error) if page.error else
+            _page_body(page.number, page.text, page.artifacts))
+    if config.text_provider == "pdfium":
+        body = _inert_source_markup(body)
+    try:
+        payload = body.encode("utf-8")
+    except UnicodeError:
+        raise ProgressError("Page Markdown contains invalid Unicode.") from None
+    if previous is not None:
+        if previous["status"] != "failed":
+            raise ProgressError("Refusing to replace a successful page artifact.")
+    atomic_write_file(path, payload, MAX_MARKDOWN_BYTES, replace=previous is not None, expected=previous)
+    result = PageExtractionResult(
+        page.number, page.status, path, page.characters, page.duration,
+        page.attempts[-1].provider if page.status != "failed" and page.attempts else None,
+        any(attempt.provider == "ollama" and attempt.status != "skipped" for attempt in page.attempts),
+        page.attempts, page.artifacts, page.error,
+    )
+    return result, payload
+
+
+def _publish_combined(root, total, committed):
+    path = root / COMBINED_FILE_NAME
+    payload = bytearray()
+    for number in range(1, total + 1):
+        record = committed["pages"].get(str(number))
+        body = (verify_artifact(root / page_filename(number), record) if record is not None else
+                _page_body(number, "_Page not attempted._", ()).encode("utf-8"))
+        body = body.rstrip(b"\r\n")
+        if len(payload) + len(body) + 1 + bool(payload) > MAX_MARKDOWN_BYTES:
+            raise ProgressError("Combined Markdown exceeds its file size limit.")
+        if payload:
+            payload.extend(b"\n")
+        payload.extend(body)
+        payload.extend(b"\n")
+    previous = committed.get("combined_markdown")
+    atomic_write_file(path, payload, MAX_MARKDOWN_BYTES, replace=previous is not None, expected=previous)
+    return artifact_record(path, payload)
 
 
 def _local_page(item, config, unavailable):
@@ -251,21 +303,25 @@ def _legacy_page(source, number, total, config, report):
         return _Page(number, "failed", "", 0, round(time.perf_counter() - start, 3), attempts, [], str(exc))
 
 
+def _legacy_steps(config):
+    if config.force_fallback:
+        return [(OllamaVisionExtractor, "ollama_ok")]
+    steps = []
+    if not config.force_ocr:
+        steps.append((PyMuPDFTextExtractor, "text_ok"))
+    if config.ocr_provider == "marker":
+        steps.append((MarkerOCRExtractor, "marker_ok"))
+    if config.fallback_enabled:
+        steps.append((OllamaVisionExtractor, "ollama_ok"))
+    return steps
+
+
 def _extract_page_with_providers(source, number, total, config, attempts, available):
     if config.force_fallback:
         for name in (config.text_provider, config.ocr_provider):
             if name is not None:
                 attempts.append(ProviderAttempt(name, "skipped", error="force_fallback"))
-        routes = [(OllamaVisionExtractor, "ollama_ok")]
-    else:
-        routes = []
-        if not config.force_ocr:
-            routes.append((PyMuPDFTextExtractor, "text_ok"))
-        if config.ocr_provider == "marker":
-            routes.append((MarkerOCRExtractor, "marker_ok"))
-        if config.fallback_enabled:
-            routes.append((OllamaVisionExtractor, "ollama_ok"))
-    for factory, accepted in routes:
+    for factory, accepted in _legacy_steps(config):
         provider = factory()
         capability = available.get(provider.name)
         if capability is not None and not capability.available:
@@ -374,58 +430,94 @@ def _directory_names(root):
         raise ProgressError("Unable to inspect the processing directory.") from None
 
 
-def _verify_complete(progress, root, total, explicit_id):
+def _verify_checkpoint(progress, root, total, explicit_id, config):
     try:
-        run_id = _validated_run_id(progress.get("run_id"))
+        run_id = _validated_run_id(progress["run_id"])
         if explicit_id is not None and run_id != explicit_id:
             raise ValueError
-        if (type(progress.get("total_pages")) is not int or type(progress.get("last_completed_page")) is not int
-                or progress.get("status") != "ok" or progress.get("last_completed_page") != total
-                or progress.get("failed_pages") != []):
+        if json.dumps(progress["config_used"], sort_keys=True) != json.dumps(config.to_dict(), sort_keys=True):
             raise ValueError
-        started, completed = _datetime(progress["started_at"]), _datetime(progress["completed_at"])
-        if not started <= completed <= _datetime(progress["updated_at"]):
+        pipeline = {name: getattr(config, name) for name in ("text_provider", "ocr_provider", "fallback_provider")}
+        if progress["pipeline"] != pipeline or progress["input_file_name"] != Path(progress["input_file"]).name:
+            raise ValueError
+        status = progress["status"]
+        if type(progress["total_pages"]) is not int or status not in (
+            "ok", "partial_failure", "failed", "running", "interrupted",
+        ):
+            raise ValueError
+        finalized = status in ("ok", "partial_failure", "failed")
+        started, updated = _datetime(progress["started_at"]), _datetime(progress["updated_at"])
+        completed = _datetime(progress["completed_at"]) if finalized else None
+        if started > updated or (finalized and not started <= completed <= updated):
+            raise ValueError
+        if not finalized and progress["completed_at"] is not None:
             raise ValueError
         records = progress["pages"]
-        if not isinstance(records, dict) or set(records) != {str(n) for n in range(1, total + 1)}:
+        valid_keys = {str(n) for n in range(1, total + 1)}
+        if not isinstance(records, dict) or len(records) > total or not records.keys() <= valid_keys:
             raise ValueError
-        expected_files = {_LOCK_NAME, PROGRESS_FILE_NAME, *(page_filename(n) for n in range(1, total + 1))}
+        selected = sorted(map(int, records))
+        high_water = progress["last_completed_page"]
+        if type(high_water) is not int or high_water != max(selected, default=0):
+            raise ValueError
+        expected_files = {_LOCK_NAME, PROGRESS_FILE_NAME, *(page_filename(n) for n in selected)}
+        if "combined_markdown" in progress:
+            if not config.combined_markdown or not isinstance(progress["combined_markdown"], dict):
+                raise ValueError
+            verify_artifact(root / COMBINED_FILE_NAME, progress["combined_markdown"])
+            expected_files.add(COMBINED_FILE_NAME)
+        elif config.combined_markdown and finalized:
+            raise ValueError
         if _directory_names(root) != expected_files:
             raise ValueError
-        pages = [_restore_page(n, records[str(n)], root, started) for n in range(1, total + 1)]
+        pages = {number: _restore_page(number, records[str(number)], root, started, completed or updated, config)
+                 for number in selected}
+        failures = [number for number, page in pages.items() if page.status == "failed"]
+        failed_pages = progress["failed_pages"]
+        if (not isinstance(failed_pages, list) or any(type(n) is not int for n in failed_pages)
+                or failed_pages != failures or (finalized and (
+                    not pages or _recorded_status(total, len(pages), len(failures)) != status
+                ))):
+            raise ValueError
         return started, completed, pages
     except (KeyError, TypeError, ValueError, OverflowError, OSError, ConfigurationError, ProviderError):
         raise ProgressError("Existing processing output is incomplete or invalid. Use a separate run.") from None
 
 
-def _restore_page(number, record, root, started):
+def _restore_page(number, record, root, started, updated, config):
     path = root / page_filename(number)
-    if (not isinstance(record, dict) or record["output_file"] != str(path) or record["status"] not in _ACCEPTED
+    if (not isinstance(record, dict) or record["status"] not in (*_ACCEPTED, "failed")
             or type(record["characters"]) is not int or record["characters"] < 0
             or type(record["duration_seconds"]) not in (int, float) or not 0 <= record["duration_seconds"] < 1e9
-            or type(record["fallback_used"]) is not bool or record["final_provider"] not in _PROVIDERS
-            or record.get("error") is not None or _datetime(record["processed_at"]) < started):
+            or type(record["fallback_used"]) is not bool or not started <= _datetime(record["processed_at"]) <= updated):
         raise ValueError
-    size, digest = record["output_bytes"], record["output_sha256"]
-    if (type(size) is not int or not 0 < size <= MAX_MARKDOWN_BYTES or not isinstance(digest, str)
-            or not re.fullmatch(r"[0-9a-f]{64}", digest)):
-        raise ValueError
-    payload = read_output(path, MAX_MARKDOWN_BYTES)
-    if len(payload) != size or hashlib.sha256(payload).hexdigest() != digest:
-        raise ValueError
+    verify_artifact(path, record)
     records = record["attempts"]
     if not isinstance(records, list) or not 1 <= len(records) <= 5:
         raise ValueError
     attempts = [ProviderAttempt(**item) for item in records]
-    if any(not _valid_attempt(item, number) for item in attempts) or attempts[-1].provider != record["final_provider"]:
+    if (any(not _valid_attempt(item, number) for item in attempts) or not _ordered_attempts(attempts, config)
+            or record["fallback_used"] != any(a.provider == "ollama" and a.status != "skipped" for a in attempts)):
         raise ValueError
     layout = record["layout_artifacts"]
     if not isinstance(layout, list) or len(layout) > 10_000:
         raise ValueError
+    error = record.get("error")
+    if record["status"] == "failed":
+        if (record["final_provider"] is not None or record["characters"] or layout
+                or attempts[-1].status not in ("failed", "low_quality", "quality_unresolved")
+                or error is None or error not in (
+                    attempts[-1].error, "No provider produced usable output for this page.",
+                    f"No provider produced usable output for page {number}.",
+                )):
+            raise ValueError
+    elif (record["final_provider"] != attempts[-1].provider or attempts[-1].status not in ("ok", "blank")
+            or error is not None):
+        raise ValueError
     artifacts = normalize_layout([LayoutArtifact(**item) for item in layout],
                                  [PageReference(number, 0, 0, "ok")], "", structured=False)
     return PageExtractionResult(number, record["status"], path, record["characters"], record["duration_seconds"],
-                                record["final_provider"], record["fallback_used"], attempts, artifacts)
+                                record["final_provider"], record["fallback_used"], attempts, artifacts, error)
 
 
 def _valid_attempt(item, number):
@@ -435,8 +527,12 @@ def _valid_attempt(item, number):
         and type(item.characters) is int and item.characters >= 0
         and (item.duration_seconds is None or type(item.duration_seconds) in (int, float)
              and 0 <= item.duration_seconds < 1e9)
-        and (item.error is None or isinstance(item.error, str) and len(item.error) <= 300)
-        and isinstance(item.metadata, dict) and len(item.metadata) <= 16
+        and item.error in (None, "force_fallback", f"{item.provider} is unavailable.",
+                           "RapidOCR is unavailable.", f"{item.provider} failed for page {number}.",
+                           f"{item.provider} returned an invalid result.")
+        and isinstance(item.metadata, dict) and not (item.metadata.keys() - {"provider_status"})
+        and (item.metadata.get("provider_status") is None or isinstance(item.metadata["provider_status"], str)
+             and re.fullmatch(r"[a-z_]{1,40}", item.metadata["provider_status"]))
         and (item.page_number is None or type(item.page_number) is int and item.page_number == number)
         and (item.version is None or isinstance(item.version, str) and len(item.version) <= 80)
         and isinstance(item.reasons, list) and len(item.reasons) <= 32
@@ -444,3 +540,20 @@ def _valid_attempt(item, number):
         and (item.confidence is None or type(item.confidence) in (int, float)
              and math.isfinite(item.confidence) and 0 <= item.confidence <= 1)
     )
+
+
+def _ordered_attempts(attempts, config):
+    names = tuple(item.provider for item in attempts)
+    if any(item.status in ("ok", "blank") for item in attempts[:-1]):
+        return False
+    if config.text_provider == "pdfium":
+        if names == ("pdfium",):
+            return not config.force_ocr or attempts[-1].status == "failed"
+        if config.ocr_provider != "rapidocr":
+            return False
+        return names == (("rapidocr",) if config.force_ocr else ("pdfium", "rapidocr"))
+    if config.force_fallback:
+        skipped = tuple(name for name in (config.text_provider, config.ocr_provider) if name is not None)
+        return names == (*skipped, "ollama") and all(item.status == "skipped" for item in attempts[:-1])
+    steps = tuple(factory.name for factory, _ in _legacy_steps(config))
+    return names == steps[:len(names)] and all(item.status != "skipped" for item in attempts)

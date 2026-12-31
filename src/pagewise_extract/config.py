@@ -256,6 +256,7 @@ class ExtractionConfig:
     ocr_model: str | None = None
     model_cache: str | Path | None = None
     min_ocr_confidence: float | None = None
+    combined_markdown: bool = False
 
     @classmethod
     def from_env(cls) -> "ExtractionConfig":
@@ -272,6 +273,8 @@ class ExtractionConfig:
         for name in ("language", "ocr_model", "model_cache", "min_ocr_confidence"):
             if data[name] is None:
                 del data[name]
+        if not self.combined_markdown:
+            del data["combined_markdown"]
         for key, value in list(data.items()):
             if isinstance(value, Path):
                 data[key] = str(value)
@@ -300,7 +303,7 @@ class ExtractionConfig:
     def validate(self) -> None:
         if any(type(getattr(self, name)) is not bool for name in (
             "fallback_enabled", "force_ocr", "force_fallback", "validate_text_quality", "prefer_visual_tables",
-            "detect_two_up", "fail_fast", "resume", "separate_runs",
+            "detect_two_up", "fail_fast", "resume", "separate_runs", "combined_markdown",
         )):
             raise ConfigurationError("Processing switches must be boolean.")
         if self.output_format != "markdown":

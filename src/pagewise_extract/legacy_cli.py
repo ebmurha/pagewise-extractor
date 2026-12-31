@@ -43,6 +43,7 @@ def add_processing_arguments(parser):
     parser.add_argument("--run-id")
     parser.add_argument("--fail-fast", action="store_true")
     parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--combined-markdown", action="store_true", help="Also write a combined document.md")
     parser.add_argument("--language")
     parser.add_argument("--ocr-model")
     parser.add_argument("--model-cache", type=Path)
@@ -75,6 +76,7 @@ def processing_config(args) -> ExtractionConfig:
         separate_runs=args.separate_runs,
         fail_fast=args.fail_fast,
         resume=args.resume,
+        combined_markdown=args.combined_markdown,
         language=args.language,
         ocr_model=args.ocr_model,
         model_cache=args.model_cache,
