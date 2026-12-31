@@ -30,7 +30,8 @@ from .progress import (
     atomic_write_file, atomic_write_json, build_baseline_progress, load_progress, page_progress_record,
     progress_matches, utc_now, verify_artifact,
 )
-from .providers.marker_ocr import MarkerOCRExtractor
+from .providers.marker_ocr import MARKER_VERSION, MarkerOCRExtractor
+from .providers.subprocesses import CommandFailure
 from .providers.ollama_vision import OllamaVisionExtractor
 from .providers.pdfium import PDFiumProvider, _PDFIUM_LOCK, check_pdfium, iter_physical_pages, open_pdf
 from .providers.pymupdf_text import PyMuPDFTextExtractor
@@ -85,7 +86,7 @@ def process_pdf(
 
     with _run_lock(root):
         existing = load_progress(root / PROGRESS_FILE_NAME)
-        if config.text_provider == "pdfium":
+        if config.text_provider == "pdfium" and config.ocr_provider != "marker":
             provider = PDFiumProvider()
             options = config.local_options()
             with provider.open_pages(content, options) as (document, total, deadline):
@@ -101,8 +102,10 @@ def process_pdf(
                                 existing, outcomes, logger)
         total = get_total_pages(content)
 
+        provider_source = content if config.text_provider == "pdfium" else source
+
         def outcomes(report, selected):
-            return iter_physical_pages(total, lambda number: _legacy_page(source, number, total, config, report),
+            return iter_physical_pages(total, lambda number: _legacy_page(provider_source, number, total, config, report),
                                        selected=selected)
 
         return _persist(source, root, source_hash, total, config, explicit_run_id, identifier,
@@ -212,7 +215,7 @@ def _commit_page(root, config, page, previous):
     path = root / page_filename(page.number)
     body = (_failure_body(page.number, page.error) if page.error else
             _page_body(page.number, page.text, page.artifacts))
-    if config.text_provider == "pdfium":
+    if config.text_provider == "pdfium" or (page.attempts and page.attempts[-1].provider == "marker"):
         body = _inert_source_markup(body)
     try:
         payload = body.encode("utf-8")
@@ -343,10 +346,14 @@ def _run_provider(provider, source, number, total, config, attempts, accepted):
     start = time.perf_counter()
     try:
         result = provider.extract_page(source, number, total, config)
-    except Exception:
-        attempts.append(ProviderAttempt(provider.name, "failed", duration_seconds=round(time.perf_counter() - start, 3),
-                                        error=f"{provider.name} failed for page {number}.",
-                                        reasons=["provider_execution_failed"]))
+    except Exception as exc:
+        command_failure = provider.name == "marker" and isinstance(exc, CommandFailure)
+        attempts.append(ProviderAttempt(
+            provider.name, "failed", duration_seconds=round(time.perf_counter() - start, 3),
+            error=f"{provider.name} failed for page {number}.",
+            version=MARKER_VERSION if command_failure else None,
+            reasons=[exc.reason if command_failure else "provider_execution_failed"],
+        ))
         return None
     ok = (isinstance(result, ProviderResult) and isinstance(result.text, str)
           and type(result.characters) is int and result.characters >= 0 and result.status == accepted
@@ -361,8 +368,10 @@ def _run_provider(provider, source, number, total, config, attempts, accepted):
         reasons = []
     reasons = [reason for reason in reasons[:32] if isinstance(reason, str)
                and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", reason)]
+    version = (MARKER_VERSION if provider.name == "marker" and isinstance(result.metadata, dict)
+               and result.metadata.get("provider_version") == MARKER_VERSION else None)
     attempts.append(ProviderAttempt(
-        provider.name, "ok" if ok else "low_quality",
+        provider.name, "ok" if ok else "low_quality", version=version,
         characters=result.characters if type(result.characters) is int and result.characters >= 0 else 0,
         duration_seconds=round(time.perf_counter() - start, 3), metadata={"provider_status": status}, reasons=reasons,
     ))
@@ -548,7 +557,7 @@ def _ordered_attempts(attempts, config):
     names = tuple(item.provider for item in attempts)
     if any(item.status in ("ok", "blank") for item in attempts[:-1]):
         return False
-    if config.text_provider == "pdfium":
+    if config.text_provider == "pdfium" and config.ocr_provider != "marker":
         if names == ("pdfium",):
             return not config.force_ocr or attempts[-1].status == "failed"
         if config.ocr_provider != "rapidocr":

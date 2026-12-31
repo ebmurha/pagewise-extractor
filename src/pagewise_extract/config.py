@@ -257,6 +257,8 @@ class ExtractionConfig:
     model_cache: str | Path | None = None
     min_ocr_confidence: float | None = None
     combined_markdown: bool = False
+    marker_timeout_seconds: int = 300
+    marker_accept_terms: bool = False
 
     @classmethod
     def from_env(cls) -> "ExtractionConfig":
@@ -273,6 +275,10 @@ class ExtractionConfig:
         for name in ("language", "ocr_model", "model_cache", "min_ocr_confidence"):
             if data[name] is None:
                 del data[name]
+        if self.marker_timeout_seconds == 300:
+            del data["marker_timeout_seconds"]
+        if not self.marker_accept_terms:
+            del data["marker_accept_terms"]
         if not self.combined_markdown:
             del data["combined_markdown"]
         for key, value in list(data.items()):
@@ -320,7 +326,15 @@ class ExtractionConfig:
             raise ConfigurationError("Enabled fallback requires fallback_provider='ollama'.")
         if self.force_ocr and self.ocr_provider is None:
             raise ConfigurationError("Forced OCR requires an enabled OCR provider.")
-        if self.text_provider == "pdfium":
+        if type(self.marker_timeout_seconds) is not int or not 1 <= self.marker_timeout_seconds <= 1800:
+            raise ConfigurationError("marker_timeout_seconds must be an integer from 1 to 1800.")
+        if type(self.marker_accept_terms) is not bool:
+            raise ConfigurationError("marker_accept_terms must be a boolean.")
+        if self.text_provider == "pdfium" and self.ocr_provider == "marker":
+            if (not self.force_ocr or self.fallback_enabled or self.force_fallback or self.prefer_visual_tables
+                    or self.fallback_provider is not None):
+                raise ConfigurationError("PDFium with Marker requires forced OCR, visual tables off and no fallback.")
+        elif self.text_provider == "pdfium":
             if (self.ocr_provider not in (None, "rapidocr") or self.fallback_enabled or self.force_fallback
                     or self.prefer_visual_tables or not self.validate_text_quality):
                 raise ConfigurationError("PDFium processing requires native quality checks, visual tables off, "

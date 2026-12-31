@@ -23,7 +23,9 @@ def add_processing_arguments(parser):
     parser.add_argument("--output-root", default="output", help="Directory where extraction outputs are written")
     parser.add_argument("--ollama-model", default="deepseek-ocr", help="Ollama model used for fallback OCR")
     parser.add_argument("--ollama-endpoint", default=None, help="Optional Ollama endpoint/host")
-    parser.add_argument("--marker-model-cache-dir", default=None, help="Optional Marker model cache directory")
+    parser.add_argument("--marker-model-cache-dir", type=Path, help="Root of the isolated Marker runtime and cache")
+    parser.add_argument("--marker-timeout-seconds", type=int, default=300, help="Marker subprocess deadline per page")
+    parser.add_argument("--marker-accept-terms", action="store_true", help="Record acceptance of Marker model terms")
     parser.add_argument("--force-ocr", action="store_true", help="Skip embedded text extraction and use OCR")
     parser.add_argument("--force-fallback", "--force-ollama-fallback", action="store_true", help="Use fallback OCR on every page")
     fallback = parser.add_mutually_exclusive_group()
@@ -69,7 +71,9 @@ def processing_config(args) -> ExtractionConfig:
         prefer_visual_tables=not args.no_visual_tables,
         detect_two_up=not args.no_two_up_detection,
         marker_render_dpi=args.marker_render_dpi,
-        marker_model_cache_dir=Path(args.marker_model_cache_dir) if args.marker_model_cache_dir else None,
+        marker_model_cache_dir=args.marker_model_cache_dir,
+        marker_timeout_seconds=args.marker_timeout_seconds,
+        marker_accept_terms=args.marker_accept_terms,
         ollama_model=args.ollama_model,
         ollama_endpoint=args.ollama_endpoint,
         render_dpi=args.render_dpi,
@@ -133,7 +137,7 @@ def _format_environment_report(report: EnvironmentReport) -> str:
     if report.missing_binaries:
         lines.append("install hints:")
         if "marker_single" in report.missing_binaries:
-            lines.append("- marker_single: install marker-pdf and ensure the scripts directory is on PATH.")
+            lines.append("- marker_single: place the pinned Marker installation in the isolated runtime.")
         if "ollama" in report.missing_binaries:
             lines.append("- ollama: install Ollama and ensure the ollama executable is on PATH.")
         if "pdftoppm" in report.missing_binaries:

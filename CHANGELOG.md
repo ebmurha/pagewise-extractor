@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev12
+
+- Bound provider subprocess output and make timeout and interrupt cleanup portable.
+- Prepare Marker OCR input PDF pages through PDFium. Add read-only checks for a separate Marker runtime and keep live Marker OCR disabled pending qualification.
+
 ## 1.0.0.dev11
 
 - Preserve published checkpoints when processing is interrupted.

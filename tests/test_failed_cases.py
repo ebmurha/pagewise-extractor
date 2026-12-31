@@ -14,7 +14,7 @@ from pagewise_extract.preprocessing import PreparedOCRPage
 from pagewise_extract.providers.marker_ocr import (
     PAGE_BREAK,
     MarkerOCRExtractor,
-    _ProcessResult,
+    MarkerRuntime,
     _logical_page_headings,
 )
 from pagewise_extract.quality import assess_embedded_text
@@ -76,7 +76,7 @@ class OCRPreprocessingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            import fitz  # noqa: F401
+            import pypdfium2  # noqa: F401
             import numpy  # noqa: F401
         except Exception as exc:
             raise unittest.SkipTest(f"visual preprocessing dependencies unavailable: {exc}")
@@ -152,21 +152,26 @@ class OCRPreprocessingTests(unittest.TestCase):
         )
         seen_command = []
 
-        def fake_run(command):
+        def fake_run(command, payload, **kwargs):
             seen_command.extend(command)
             output_dir = Path(command[command.index("--output_dir") + 1])
-            (output_dir / "result.md").write_text(
+            target = output_dir / "prepared"
+            target.mkdir(parents=True)
+            (target / "prepared.md").write_text(
                 f"{{0}}{PAGE_BREAK}\nLeft text\n{{1}}{PAGE_BREAK}\nRight text",
                 encoding="utf-8",
             )
-            return _ProcessResult(0, "ok")
+            return b"console output"
 
         with patch(
             "pagewise_extract.providers.marker_ocr.prepare_page_for_ocr",
             return_value=prepared,
         ), patch(
-            "pagewise_extract.providers.marker_ocr._run_streamed",
+            "pagewise_extract.providers.marker_ocr.run_bounded",
             side_effect=fake_run,
+        ), patch(
+            "pagewise_extract.providers.marker_ocr._authorized_runtime",
+            return_value=MarkerRuntime(Path(sys.executable), Path.cwd()),
         ):
             result = MarkerOCRExtractor().extract_page(
                 Path("source.pdf"),
@@ -175,7 +180,7 @@ class OCRPreprocessingTests(unittest.TestCase):
                 ExtractionConfig(min_ocr_chars=5),
             )
 
-        self.assertEqual(seen_command[1], "prepared.pdf")
+        self.assertEqual(seen_command[4], "prepared.pdf")
         self.assertIn("--paginate_output", seen_command)
         self.assertIn("## Logical Page 1", result.text)
         self.assertIn("## Logical Page 2", result.text)

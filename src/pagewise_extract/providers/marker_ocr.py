@@ -1,102 +1,129 @@
-"""Marker OCR provider."""
+"""Isolated Marker page adapter. Live model execution requires qualification."""
 
 from __future__ import annotations
 
 import os
-import shutil
-import signal
-import subprocess
+import re
 import tempfile
+from dataclasses import dataclass
+from importlib.metadata import distributions
 from pathlib import Path
 
 from ..config import ExtractionConfig
-from ..exceptions import ProviderError
+from ..exceptions import ProgressError, ProviderError
 from ..models import ProviderCapability, ProviderResult
 from ..preprocessing import prepare_page_for_ocr
-from .base import PageExtractor, clean_console_output, markdown_layout_artifacts, text_quality_status
+from ..progress import read_output
+from .base import PageExtractor, markdown_layout_artifacts, text_quality_status
+from .subprocesses import CommandFailure, run_bounded
 
-MARKER_CMD = "marker_single"
 PAGE_BREAK = "PAGEWISE_LOGICAL_PAGE_BREAK"
+MARKER_VERSION = "2.2.1"
+_PACKAGES = {"marker-pdf": MARKER_VERSION, "indra-ocr": "1.2.0", "surya-ocr": "0.24.0"}
+_PIPE_LIMIT = 256 * 1024
+_MARKDOWN_LIMIT = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class MarkerRuntime:
+    python: Path
+    cache: Path
+
+
+def _runtime(config: ExtractionConfig) -> MarkerRuntime:
+    if config.marker_model_cache_dir is None:
+        raise ProviderError("Specify a Marker cache root containing an isolated runtime.")
+    try:
+        cache = Path(config.marker_model_cache_dir).expanduser().resolve(strict=True)
+        venv = cache / "runtime"
+        if os.name == "nt":
+            python = venv / "Scripts" / "python.exe"
+            packages = [venv / "Lib" / "site-packages"]
+        else:
+            python = venv / "bin" / "python"
+            packages = list((venv / "lib").glob("python3.*/site-packages"))
+        if not (venv / "pyvenv.cfg").is_file() or not python.is_file() or len(packages) != 1:
+            raise OSError
+        installed = {
+            dist.metadata["Name"].lower().replace("_", "-"): dist.version
+            for dist in distributions(path=packages) if dist.metadata["Name"]
+        }
+        if any(installed.get(name) != version for name, version in _PACKAGES.items()):
+            raise OSError
+    except (OSError, RuntimeError, ValueError, TypeError):
+        raise ProviderError("The pinned Marker packages are required in the isolated runtime.") from None
+    return MarkerRuntime(python, cache)
+
+
+def _authorized_runtime(config: ExtractionConfig) -> MarkerRuntime:
+    _runtime(config)
+    if not config.marker_accept_terms:
+        raise ProviderError("Marker model terms require explicit acknowledgment.")
+    raise ProviderError("Live Marker execution is disabled pending model-use and offline runtime qualification.")
+
+
+def _child_env(runtime: MarkerRuntime, temporary: Path) -> dict[str, str]:
+    env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
+    system_path = (str(Path(env["SYSTEMROOT"]) / "System32") if "SYSTEMROOT" in env else os.defpath)
+    env["PATH"] = os.pathsep.join((str(runtime.python.parent), system_path))
+    env.update({key: str(temporary) for key in ("TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE")})
+    env.update(
+        MODEL_CACHE_DIR=str(runtime.cache),
+        INDRA_OCR_MODEL_DIR=str(runtime.cache / "indra"),
+        FONT_PATH=str(runtime.cache / "fonts" / "GoNotoCurrent-Regular.ttf"),
+        FONT_DIR=str(runtime.cache / "fonts"),
+        HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TORCH_DEVICE="cpu",
+    )
+    return env
 
 
 class MarkerOCRExtractor(PageExtractor):
     name = "marker"
 
     def validate(self, config: ExtractionConfig) -> ProviderCapability:
-        missing = [] if shutil.which(MARKER_CMD) else [MARKER_CMD]
-        fatal = []
-        if missing and config.force_ocr:
-            fatal.append("marker_single is required when OCR provider 'marker' may be used.")
-        degraded = _marker_cache_warnings(config)
-        if missing and not config.force_ocr:
-            degraded.append("Marker OCR is unavailable; scanned pages will need fallback OCR or will fail.")
-        return ProviderCapability(
-            provider=self.name,
-            available=not missing,
-            missing_binaries=missing,
-            fatal=fatal,
-            degraded=degraded,
-        )
+        try:
+            _authorized_runtime(config)
+        except ProviderError as exc:
+            return ProviderCapability(
+                self.name, False, fatal=[str(exc)] if config.force_ocr else [],
+                degraded=[] if config.force_ocr else [str(exc)],
+            )
+        return ProviderCapability(self.name, True)
 
     def extract_page(
-        self,
-        pdf_path: Path,
-        page_number: int,
-        total_pages: int,
-        config: ExtractionConfig,
+        self, pdf_path: Path | bytes, page_number: int, total_pages: int, config: ExtractionConfig,
     ) -> ProviderResult:
-        if config.marker_model_cache_dir is not None:
-            config.marker_model_cache_dir.mkdir(parents=True, exist_ok=True)
-            os.environ["MODEL_CACHE_DIR"] = str(config.marker_model_cache_dir.resolve())
-
-        with tempfile.TemporaryDirectory(prefix="pagewise_marker_") as temp_dir_str:
-            temp_dir = Path(temp_dir_str)
+        runtime = _authorized_runtime(config)
+        with tempfile.TemporaryDirectory(prefix="pagewise_marker_") as directory:
+            temporary = Path(directory).resolve()
             prepared = prepare_page_for_ocr(
-                pdf_path,
-                page_number,
-                temp_dir / "prepared-page.pdf",
-                dpi=config.marker_render_dpi,
-                detect_two_up=config.detect_two_up,
+                pdf_path, page_number, temporary / "prepared-page.pdf",
+                dpi=config.marker_render_dpi, detect_two_up=config.detect_two_up,
             )
-            cmd = [
-                MARKER_CMD,
-                str(prepared.pdf_path),
-                "--output_format",
-                "markdown",
-                "--output_dir",
-                str(temp_dir),
-                "--force_ocr",
-                "--paginate_output",
-                "--page_separator",
-                PAGE_BREAK,
-            ]
-            result = _run_streamed(cmd)
-            if result.returncode != 0:
-                raise ProviderError(
-                    f"marker_single exited with code {result.returncode}: "
-                    f"{clean_console_output(result.output)}"
-                )
-            markdown_files = sorted(temp_dir.rglob("*.md"), key=lambda path: len(str(path)))
-            if not markdown_files:
-                raise ProviderError("marker_single produced no markdown output")
-            text = _logical_page_headings(
-                markdown_files[0].read_text(encoding="utf-8").strip(),
-                prepared.logical_pages,
-            )
+            output = temporary / "output"
+            run_bounded((
+                str(runtime.python), "-I", "-c",
+                "from marker.scripts.convert_single import convert_single_cli; convert_single_cli()",
+                str(prepared.pdf_path), "--output_format", "markdown", "--output_dir", str(output),
+                "--mode", "fast", "--force_ocr", "--paginate_output", "--page_separator", PAGE_BREAK,
+                "--keep_headers_footers", "--disable_multiprocessing", "--disable_image_extraction",
+            ), b"", timeout=config.marker_timeout_seconds, stdout_limit=_PIPE_LIMIT, stderr_limit=_PIPE_LIMIT,
+                cwd=temporary, env=_child_env(runtime, temporary), isolate=True)
+            name = prepared.pdf_path.stem
+            try:
+                markdown = read_output(output / name / (name + ".md"), _MARKDOWN_LIMIT).decode("utf-8")
+            except (ProgressError, UnicodeError):
+                raise CommandFailure("invalid_output", "Marker did not produce bounded UTF-8 Markdown.") from None
+            text = _logical_page_headings(markdown, prepared.logical_pages)
 
         status = text_quality_status(
-            text,
-            config.min_ocr_chars,
-            ok_status="marker_ok",
-            empty_status="marker_empty",
+            _PAGE_MARKER.sub("", markdown).strip(), config.min_ocr_chars, ok_status="marker_ok", empty_status="marker_empty",
             low_status="marker_low_quality",
         )
         return ProviderResult(
-            text=text,
-            status=status,
-            characters=len(text),
+            text=text, status=status, characters=len(text),
             metadata={
-                "stdout_stderr": clean_console_output(result.output),
+                "provider_version": MARKER_VERSION,
                 "render_dpi": config.marker_render_dpi,
                 "logical_pages": prepared.logical_pages,
                 "two_up_detected": prepared.logical_pages == 2,
@@ -107,56 +134,20 @@ class MarkerOCRExtractor(PageExtractor):
         )
 
 
-class _ProcessResult:
-    def __init__(self, returncode: int, output: str):
-        self.returncode = returncode
-        self.output = output
-
-
-def _run_streamed(cmd: list[str]) -> _ProcessResult:
-    process = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
-    )
-    output_lines: list[str] = []
-    assert process.stdout is not None
-    try:
-        for line in process.stdout:
-            output_lines.append(line.rstrip())
-    except KeyboardInterrupt:
-        process.send_signal(signal.SIGINT)
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-        raise
-    return _ProcessResult(process.wait(), "\n".join(output_lines))
-
-
-def _marker_cache_warnings(config: ExtractionConfig) -> list[str]:
-    if config.marker_model_cache_dir:
-        return [f"Marker model cache: {config.marker_model_cache_dir}"]
-    return ["Marker may download/cache models during the first OCR run."]
+_PAGE_MARKER = re.compile(r"^\{(\d+)\}" + re.escape(PAGE_BREAK) + r"[ \t]*$", re.MULTILINE)
 
 
 def _logical_page_headings(text: str, logical_pages: int) -> str:
-    if logical_pages <= 1:
-        return text.replace(PAGE_BREAK, "").strip()
-    import re
-
-    index = 0
-
-    def replace_break(_match) -> str:
-        nonlocal index
-        index += 1
-        return f"\n\n## Logical Page {index}\n\n"
-
-    normalized = re.sub(r"\{\d+\}" + re.escape(PAGE_BREAK), replace_break, text)
-    if index == 0:
-        normalized = f"## Logical Page 1\n\n{normalized}"
-    return normalized.strip()
+    text = text.replace("\r\n", "\n")
+    markers = list(_PAGE_MARKER.finditer(text))
+    if logical_pages == 1:
+        if not markers or (len(markers) == 1 and markers[0][1] == "0"):
+            return _PAGE_MARKER.sub("", text).strip()
+    elif [match[1] for match in markers] == [str(index) for index in range(logical_pages)]:
+        if not text[:markers[0].start()].strip():
+            parts = [text[match.end():markers[index + 1].start() if index + 1 < len(markers) else len(text)].strip()
+                     for index, match in enumerate(markers)]
+            if not any(parts):
+                return ""
+            return "\n\n".join(f"## Logical Page {index}\n\n{part}".rstrip() for index, part in enumerate(parts, 1))
+    raise CommandFailure("invalid_output", "Marker returned inconsistent logical-page markers.")

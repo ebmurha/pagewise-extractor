@@ -65,13 +65,16 @@ def preprocess_pdf_page(
     source, page_number: int, *, options: PreprocessOptions | None = None, render_dpi: int = 200
 ) -> PreparedImage:
     """Render one physical PDF page and prepare its regions in page-raster pixels."""
+    return _prepare_pdf_page(source, page_number, _options(options), render_dpi)[0]
+
+
+def _prepare_pdf_page(source, page_number, settings, render_dpi, *, legacy=False):
     from contextlib import closing
 
     from .config import ExtractOptions
     from .document import _read_source, _source_type
     from .providers.pdfium import _PDFIUM_LOCK, check_pdfium, open_pdf, render_raster
 
-    settings = _options(options)
     if type(page_number) is not int or page_number < 1:
         raise InvalidInputError("page_number must be a 1-based physical page number.")
     if type(render_dpi) is not int or not 72 <= render_dpi <= 600:
@@ -91,7 +94,10 @@ def preprocess_pdf_page(
                 raise InvalidInputError("page_number exceeds the number of physical PDF pages.")
             with closing(document[page_number - 1]) as page:
                 with render_raster(page, render_dpi, settings.max_image_pixels) as raster:
-                    return _prepare(raster, settings, page_number=page_number, dpi=render_dpi)
+                    size = page.get_size()
+                    rotation = page.get_rotation()
+                    result = _prepare(raster, settings, page_number=page_number, dpi=render_dpi, legacy=legacy)
+                    return result, size, rotation
     except (pdfium.PdfiumError, ValueError, OverflowError) as exc:
         raise ProviderError("PDFium could not prepare the selected physical page.") from exc
 
@@ -127,7 +133,7 @@ def _prepare(image, options, *, page_number=None, dpi=None, legacy=False) -> Pre
     if not isinstance(image, Image.Image):
         raise InvalidInputError("Preprocessing requires a caller-owned Pillow image.")
     width, height = image.size
-    if min(width, height) <= 0 or (not legacy and width * height > options.max_image_pixels):
+    if min(width, height) <= 0 or width * height > options.max_image_pixels:
         raise InvalidInputError("The source raster is empty or exceeds the preprocessing pixel limit.")
     full = (0, 0, width, height)
     confidence = None
@@ -173,43 +179,85 @@ class PreparedOCRPage:
 
 
 def prepare_page_for_ocr(
-    source_pdf: Path, page_number: int, output_pdf: Path, *, dpi: int, detect_two_up: bool
+    source_pdf: Path | bytes, page_number: int, output_pdf: Path, *, dpi: int, detect_two_up: bool
 ) -> PreparedOCRPage:
     """Adapt the shared raster preparation to Marker's temporary-PDF interface."""
-    import fitz
-    from PIL import Image
+    from contextlib import closing
 
-    scale = dpi / 72
-    with fitz.open(str(source_pdf)) as document:
-        page = document.load_page(page_number - 1)
-        page_rect = page.rect
-        pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB, alpha=False)
     options = PreprocessOptions(split="auto" if detect_two_up else "none", max_regions=2)
+    result, (page_width, page_height), rotation = _prepare_pdf_page(
+        source_pdf, page_number, options, dpi, legacy=True,
+    )
+    import pypdfium2 as pdfium
+
+    from .providers.pdfium import _PDFIUM_LOCK
+
     artifacts = []
-    with Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples) as image:
-        with _prepare(image, options, page_number=page_number, dpi=dpi, legacy=True) as result, fitz.open() as output:
-            count = len(result.regions)
-            for region in result.regions:
-                width, height = region.image.size
-                crop = fitz.Pixmap(fitz.csRGB, width, height, region.image.tobytes(), False)
-                target = output.new_page(width=width / scale, height=height / scale)
-                target.insert_image(target.rect, pixmap=crop)
-                geometry = region.geometry
-                x0, _, x1, _ = geometry.bbox
-                bbox = (
-                    page_rect.x0 + page_rect.width * x0 / pixmap.width, page_rect.y0,
-                    page_rect.x0 + page_rect.width * x1 / pixmap.width, page_rect.y1,
-                )
-                artifacts.append(LayoutArtifact("logical_page", page_number, bbox, metadata={
-                    "source": "two_up_preprocessor" if count == 2 else "ocr_preprocessor",
-                    "logical_index": geometry.logical_index, "logical_pages": count,
-                    "coordinate_space": "pdf_points", "render_dpi": dpi,
-                    "split_confidence": geometry.split_confidence or 0.0,
-                }))
-            output.save(str(output_pdf), deflate=True)
+    with result, _PDFIUM_LOCK, closing(pdfium.PdfDocument.new()) as output:
+        count = len(result.regions)
+        for region in result.regions:
+            with region.image.convert("RGB") as rgb, closing(pdfium.PdfBitmap.from_pil(rgb)) as bitmap:
+                width, height = (edge * 72 / dpi for edge in rgb.size)
+                with closing(output.new_page(width, height)) as target:
+                    image = pdfium.PdfImage.new(output)
+                    try:
+                        image.set_bitmap(bitmap)
+                        image.set_matrix(pdfium.PdfMatrix().scale(width, height))
+                        target.insert_obj(image)
+                    except BaseException:
+                        image.close()
+                        raise
+                    target.gen_content()
+            geometry = region.geometry
+            x0, y0, x1, y1 = geometry.bbox
+            raster_width, raster_height = geometry.source_size
+            metadata = {
+                "source": "two_up_preprocessor" if count == 2 else "ocr_preprocessor",
+                "logical_index": geometry.logical_index, "logical_pages": count,
+                "render_dpi": dpi, "split_confidence": geometry.split_confidence or 0.0,
+            }
+            if rotation:
+                bbox = geometry.bbox
+                metadata.update(coordinate_space=geometry.coordinate_space, source_size=geometry.source_size,
+                                transform=geometry.transform)
+            else:
+                bbox = (page_width * x0 / raster_width, page_height * y0 / raster_height,
+                        page_width * x1 / raster_width, page_height * y1 / raster_height)
+                metadata["coordinate_space"] = "pdf_points"
+            artifacts.append(LayoutArtifact("logical_page", page_number, bbox, metadata=metadata))
+        with output_pdf.open("xb") as stream:
+            bounded = _PreparedPDFWriter(stream)
+            output.save(bounded)
+            if bounded.error is not None:
+                raise ProviderError("Unable to write the prepared OCR PDF.") from bounded.error
+            if bounded.overflow:
+                raise ProviderError("The prepared OCR PDF exceeds its file size limit.")
     first = result.regions[0].geometry
-    split_ratio = round(first.bbox[2] / pixmap.width, 4) if count == 2 else None
+    split_ratio = round(first.bbox[2] / first.source_size[0], 4) if count == 2 else None
     return PreparedOCRPage(output_pdf, artifacts, count, split_ratio, first.split_confidence or 0.0)
+
+
+class _PreparedPDFWriter:
+    # PDFium's write callback ignores the returned count. Discard excess chunks
+    # and reject the result after the save completes, without raising into C.
+    limit = 64 * 1024 * 1024
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.size = 0
+        self.overflow = False
+        self.error = None
+
+    def write(self, data):
+        self.size += len(data)
+        if self.size > self.limit:
+            self.overflow = True
+        elif self.error is None:
+            try:
+                self.stream.write(data)
+            except OSError as exc:
+                self.error = exc
+
 
 
 def detect_two_up_split(image) -> tuple[float | None, float]:

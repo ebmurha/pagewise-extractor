@@ -54,7 +54,7 @@ with preprocess_pdf_page("scan.pdf", 3, options=options, render_dpi=200) as prep
     print(prepared.regions[0].geometry)
 ```
 
-`split="auto"` looks for balanced gutters or separator rules in horizontal or vertical strips and 2×2 grids. It checks the full length of each proposed boundary for crossing content, including headers and footers. It preserves all source pixels and keeps the whole image when it finds no safe split. Some forms, text columns and mixed layouts can resemble separate pages. Use `split="manual"` with ordered, nonoverlapping `boxes` when the layout is known. The default is `split="none"`. Set `rotation_degrees` to 0, 90, 180 or 270 for counter-clockwise rotation after cropping. The raster limit is 16 million pixels and `max_regions` accepts 1–4.
+`split="auto"` looks for balanced gutters or separator rules in horizontal or vertical strips and 2Ã—2 grids. It checks the full length of each proposed boundary for crossing content, including headers and footers. It preserves all source pixels and keeps the whole image when it finds no safe split. Some forms, text columns and mixed layouts can resemble separate pages. Use `split="manual"` with ordered, nonoverlapping `boxes` when the layout is known. The default is `split="none"`. Set `rotation_degrees` to 0, 90, 180 or 270 for counter-clockwise rotation after cropping. The raster limit is 16 million pixels and `max_regions` accepts 1â€“4.
 
 Boxes are half-open `(left, top, right, bottom)` coordinates on the source raster, with the origin at the top left. Each region records source and prepared dimensions and the affine transform `(a,b,c,d,e,f)`. A prepared pixel edge `(x,y)` maps to `(a*x+b*y+c, d*x+e*y+f)` on the source raster. PDF regions also record the 1-based physical page and rendering DPI, with coordinates in the rendered page's pixels. Split confidence is a heuristic.
 
@@ -134,7 +134,11 @@ Set `combined_markdown=True` or pass `--combined-markdown` on the first invocati
 
 With the `ocr` extra and prepared models, select `ocr_provider="rapidocr"` or `--ocr-provider rapidocr`. `force_ocr` selects OCR for every page. Set `detect_two_up=False` or `--no-two-up-detection` to disable automatic region preparation. A scan without usable text is held. A verified blank page has zero characters and an explicit blank marker.
 
-The compatibility configuration also recognizes the PyMuPDF, Marker and Ollama selections. This development wheel reports Marker and Ollama execution as unavailable. Fallback defaults to off and requires `fallback_enabled=True` or an explicit forced fallback selection. Ollama endpoint values must be free of credentials, query parameters, and fragments even when fallback is disabled. Use `validate_environment(config)` or `process --validate-environment` with the selected provider flags to check dependencies. The original distribution keeps its separate import and command.
+The compatibility configuration recognizes PyMuPDF and Ollama. Ollama execution is unavailable in this development wheel. Fallback defaults to off and requires `fallback_enabled=True` or an explicit forced fallback selection. Ollama endpoint values must be free of credentials, query parameters, and fragments even when fallback is disabled.
+
+The forced Marker configuration selects `text_provider="pdfium"`, `ocr_provider="marker"`, `force_ocr=True`, `prefer_visual_tables=False` and `fallback_provider=None`. The adapter renders only the selected physical page, optionally splits a two-up raster and prepares a lossless image-only PDF. It reports unrotated page geometry in top-left PDF points and rotated page geometry in source-raster pixels. The adapter has a per-page deadline of 300 seconds by default, configurable with `marker_timeout_seconds` from 1 through 1800 seconds. The corresponding CLI flags include `--marker-timeout-seconds`, `--marker-model-cache-dir` and `--marker-accept-terms`.
+
+Live Marker OCR is disabled in this wheel pending model-use and offline runtime qualification. Use `validate_environment(config)` or `process --validate-environment` with the selected flags to inspect provider availability. See the [isolated runtime requirements](PACKAGING.md#isolated-marker-runtime). The original distribution keeps its separate import and command.
 
 ## Providers
 

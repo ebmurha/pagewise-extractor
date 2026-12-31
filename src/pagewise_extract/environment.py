@@ -42,10 +42,7 @@ def validate_environment(config: ExtractionConfig | None = None) -> EnvironmentR
         providers["pymupdf"] = PyMuPDFTextExtractor().validate(config)
 
     if config.ocr_provider == "marker" and not config.force_fallback:
-        capability = MarkerOCRExtractor().validate(config)
-        capability.degraded = []
-        _inactive_legacy_route(capability, required=config.force_ocr, label="Marker")
-        providers["marker"] = capability
+        providers["marker"] = MarkerOCRExtractor().validate(config)
 
     if config.fallback_provider == "ollama" and (config.fallback_enabled or config.force_fallback):
         capability = OllamaVisionExtractor().validate(config)
