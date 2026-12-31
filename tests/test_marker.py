@@ -9,6 +9,7 @@ import time
 import unittest
 from contextlib import closing
 from dataclasses import replace
+from importlib.resources import files
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,7 +17,7 @@ from pagewise_extract import ExtractionConfig, process_pdf, validate_environment
 from pagewise_extract.markdown import page_filename
 from pagewise_extract.preprocessing import prepare_page_for_ocr
 from pagewise_extract.providers import subprocesses
-from pagewise_extract.providers.marker_ocr import MARKER_VERSION, PAGE_BREAK, _MODEL_REVISIONS, _logical_page_headings
+from pagewise_extract.providers.marker_ocr import PAGE_BREAK, _logical_page_headings, marker_profile
 from pagewise_extract.providers.subprocesses import CommandFailure, run_bounded
 from test_document import NOTICE, synthetic_pdf
 
@@ -134,22 +135,24 @@ class MarkerTests(unittest.TestCase):
             self.assertEqual(caught.exception.reason, "invalid_output")
 
     def existing_runtime(self, root):
+        profile = marker_profile()
         installation = root / "installation"
         binary = installation / ("Scripts/marker_single.exe" if os.name == "nt" else "bin/marker_single")
         packages = installation / ("Lib/site-packages" if os.name == "nt" else "lib/python3.12/site-packages")
         binary.parent.mkdir(parents=True)
         binary.touch(mode=0o700)
-        for name, version in (("marker_pdf", MARKER_VERSION), ("surya_ocr", "0.17.1")):
-            metadata = packages / f"{name}-{version}.dist-info"
+        for name, version in profile.packages.items():
+            metadata = packages / f"{name.replace('-', '_')}-{version}.dist-info"
             metadata.mkdir(parents=True)
             (metadata / "METADATA").write_text(f"Name: {name}\nVersion: {version}\n", encoding="utf-8")
         cache = root / "models"
-        for revision in _MODEL_REVISIONS:
+        for revision in profile.cache_revisions:
             model = cache / revision
             model.mkdir(parents=True)
             (model / "manifest.json").write_text('{"files":["file"]}', encoding="utf-8")
             (model / "file").write_bytes(b"placeholder")
-        font = cache / "GoNotoCurrent-Regular.ttf"
+        font = cache / profile.cache_font
+        font.parent.mkdir(parents=True, exist_ok=True)
         font.write_bytes(b"placeholder")
         return replace(FORCED, marker_executable=binary, marker_model_cache_dir=cache, marker_accept_terms=True)
 
@@ -173,8 +176,26 @@ class MarkerTests(unittest.TestCase):
             self.assertEqual(response.returncode, 0, response.stderr)
             self.assertTrue(json.loads(response.stdout)["providers"]["marker"]["available"])
             self.assertEqual(sorted(root.rglob("*")), before)
-            (config.marker_model_cache_dir / _MODEL_REVISIONS[0] / "file").unlink()
+            (config.marker_model_cache_dir / marker_profile().cache_revisions[0] / "file").unlink()
             self.assertFalse(validate_environment(config).providers["marker"].available)
+
+    def test_profile_update_selects_a_new_version_without_adapter_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            original = self.existing_runtime(root / "original")
+            resource = files("pagewise_extract.providers").joinpath("marker_profile.json")
+            data = json.loads(resource.read_text(encoding="utf-8"))
+            data["packages"]["marker-pdf"] = "9.99.1"
+            data["cache_revisions"][0] = "layout/new-revision"
+            (root / resource.name).write_text(json.dumps(data), encoding="utf-8")
+            with patch(f"{ADAPTER}.files", return_value=root):
+                marker_profile.cache_clear()
+                try:
+                    updated = self.existing_runtime(root / "updated")
+                    self.assertFalse(validate_environment(original).providers["marker"].available)
+                    self.assertTrue(validate_environment(updated).providers["marker"].available)
+                finally:
+                    marker_profile.cache_clear()
 
     def test_raster_pdf_is_lossless_with_rotated_crop(self):
         try:
@@ -249,7 +270,7 @@ class MarkerTests(unittest.TestCase):
                 self.assertNotIn("private console transcript", progress)
                 self.assertIn("invalid_output", progress)
                 self.assertNotIn(PAGE_BREAK, pages[1].read_text("utf-8"))
-                self.assertIn(MARKER_VERSION, progress)
+                self.assertIn(marker_profile().version, progress)
                 second = process_pdf(pdf, root / "out", config=config)
                 self.assertEqual(second.status, "ok")
                 self.assertEqual(len(work), 4)

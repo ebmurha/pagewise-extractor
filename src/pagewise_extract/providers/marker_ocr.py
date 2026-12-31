@@ -7,7 +7,9 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from importlib.metadata import distributions
+from importlib.resources import files
 from pathlib import Path
 
 from ..config import ExtractionConfig
@@ -19,14 +21,31 @@ from .base import PageExtractor, markdown_layout_artifacts, text_quality_status
 from .subprocesses import CommandFailure, run_bounded
 
 PAGE_BREAK = "PAGEWISE_LOGICAL_PAGE_BREAK"
-MARKER_VERSION = "1.10.2"
-_PACKAGES = {"marker-pdf": MARKER_VERSION, "surya-ocr": "0.17.1"}
-_MODEL_REVISIONS = (
-    "layout/2025_09_23", "ocr_error_detection/2025_02_18", "table_recognition/2025_02_18",
-    "text_detection/2025_05_07", "text_recognition/2025_09_23",
-)
 _PIPE_LIMIT = 256 * 1024
 _MARKDOWN_LIMIT = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class MarkerProfile:
+    packages: dict[str, str]
+    arguments: tuple[str, ...]
+    environment: dict[str, str]
+    cache_revisions: tuple[str, ...]
+    installation_font: str
+    cache_font: str
+
+    @property
+    def version(self) -> str:
+        return self.packages["marker-pdf"]
+
+
+@lru_cache(maxsize=1)
+def marker_profile() -> MarkerProfile:
+    resource = files(__package__).joinpath("marker_profile.json")
+    data = json.loads(resource.read_text(encoding="utf-8"))
+    data["arguments"] = tuple(data["arguments"])
+    data["cache_revisions"] = tuple(data["cache_revisions"])
+    return MarkerProfile(**data)
 
 
 @dataclass(frozen=True)
@@ -43,6 +62,7 @@ def _runtime(config: ExtractionConfig) -> MarkerRuntime:
         raise ProviderError("Marker model terms require explicit acknowledgment.")
     if config.marker_model_cache_dir is None:
         raise ProviderError("Specify the prepared Marker model cache directory.")
+    profile = marker_profile()
     try:
         executable = Path(config.marker_executable).absolute()
         installation = executable.parent.parent
@@ -60,14 +80,15 @@ def _runtime(config: ExtractionConfig) -> MarkerRuntime:
             dist.metadata["Name"].lower().replace("_", "-"): dist.version
             for dist in distributions(path=packages) if dist.metadata["Name"]
         }
-        if any(installed.get(name) != version for name, version in _PACKAGES.items()):
+        if any(installed.get(name) != version for name, version in profile.packages.items()):
             raise OSError
     except (OSError, RuntimeError, ValueError, TypeError):
-        raise ProviderError("Select marker_single from an installation of Marker 1.10.2 and Surya 0.17.1.") from None
+        compatible = ", ".join(f"{name}=={version}" for name, version in profile.packages.items())
+        raise ProviderError(f"Select marker_single from an installation with {compatible}.") from None
 
     try:
         cache = Path(config.marker_model_cache_dir).expanduser().resolve(strict=True)
-        for revision in _MODEL_REVISIONS:
+        for revision in profile.cache_revisions:
             directory = cache / revision
             files = json.loads(read_output(directory / "manifest.json", 1024 * 1024))["files"]
             if not isinstance(files, list) or not files:
@@ -77,8 +98,8 @@ def _runtime(config: ExtractionConfig) -> MarkerRuntime:
                 if (not file.resolve(strict=True).is_relative_to(directory)
                         or not file.is_file() or not file.stat().st_size):
                     raise OSError
-        font = packages[0] / "static" / "fonts" / "GoNotoCurrent-Regular.ttf"
-        cached_font = cache / "GoNotoCurrent-Regular.ttf"
+        font = packages[0] / profile.installation_font
+        cached_font = cache / profile.cache_font
         if cached_font.is_file():
             font = cached_font
         if not font.is_file() or not font.stat().st_size:
@@ -95,15 +116,11 @@ def _child_env(runtime: MarkerRuntime, temporary: Path) -> dict[str, str]:
     env.update({key: str(temporary) for key in (
         "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME",
     )})
-    env.update(
-        MODEL_CACHE_DIR=str(runtime.cache),
-        FONT_PATH=str(runtime.font),
-        FONT_DIR=str(runtime.font.parent),
-        S3_BASE_URL="file:///pagewise-offline",
-        ARTIFACT_URL="file:///pagewise-offline",
-        RECOGNITION_FONT_DL_BASE="file:///pagewise-offline",
-        HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONNOUSERSITE="1", TORCH_DEVICE="cpu",
-    )
+    env["PYTHONNOUSERSITE"] = "1"
+    env.update({
+        key: value.format(cache=runtime.cache, font=runtime.font, font_dir=runtime.font.parent)
+        for key, value in marker_profile().environment.items()
+    })
     return env
 
 
@@ -124,6 +141,7 @@ class MarkerOCRExtractor(PageExtractor):
         self, pdf_path: Path | bytes, page_number: int, total_pages: int, config: ExtractionConfig,
     ) -> ProviderResult:
         runtime = _runtime(config)
+        profile = marker_profile()
         with tempfile.TemporaryDirectory(prefix="pagewise_marker_") as directory:
             temporary = Path(directory).resolve()
             prepared = prepare_page_for_ocr(
@@ -131,13 +149,14 @@ class MarkerOCRExtractor(PageExtractor):
                 dpi=config.marker_render_dpi, detect_two_up=config.detect_two_up,
             )
             output = temporary / "output"
-            run_bounded((
-                str(runtime.executable),
-                str(prepared.pdf_path), "--output_format", "markdown", "--output_dir", str(output),
-                "--force_ocr", "--paginate_output", "--page_separator", PAGE_BREAK,
-                "--disable_multiprocessing", "--disable_image_extraction",
-            ), b"", timeout=config.marker_timeout_seconds, stdout_limit=_PIPE_LIMIT, stderr_limit=_PIPE_LIMIT,
-                cwd=temporary, env=_child_env(runtime, temporary), isolate=True)
+            arguments = tuple(argument.format(
+                prepared_pdf=prepared.pdf_path, output_dir=output, page_separator=PAGE_BREAK,
+            ) for argument in profile.arguments)
+            run_bounded(
+                (str(runtime.executable), *arguments), b"",
+                timeout=config.marker_timeout_seconds, stdout_limit=_PIPE_LIMIT, stderr_limit=_PIPE_LIMIT,
+                cwd=temporary, env=_child_env(runtime, temporary), isolate=True,
+            )
             name = prepared.pdf_path.stem
             try:
                 markdown = read_output(output / name / (name + ".md"), _MARKDOWN_LIMIT).decode("utf-8")
@@ -153,7 +172,7 @@ class MarkerOCRExtractor(PageExtractor):
         return ProviderResult(
             text=text, status=status, characters=len(text),
             metadata={
-                "provider_version": MARKER_VERSION,
+                "provider_version": profile.version,
                 "render_dpi": config.marker_render_dpi,
                 "logical_pages": prepared.logical_pages,
                 "two_up_detected": prepared.logical_pages == 2,

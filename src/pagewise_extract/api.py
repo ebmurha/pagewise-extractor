@@ -30,7 +30,7 @@ from .progress import (
     atomic_write_file, atomic_write_json, build_baseline_progress, load_progress, page_progress_record,
     progress_matches, utc_now, verify_artifact,
 )
-from .providers.marker_ocr import MARKER_VERSION, MarkerOCRExtractor
+from .providers.marker_ocr import MarkerOCRExtractor, marker_profile
 from .providers.subprocesses import CommandFailure
 from .providers.ollama_vision import OllamaVisionExtractor
 from .providers.pdfium import PDFiumProvider, _PDFIUM_LOCK, check_pdfium, iter_physical_pages, open_pdf
@@ -351,7 +351,7 @@ def _run_provider(provider, source, number, total, config, attempts, accepted):
         attempts.append(ProviderAttempt(
             provider.name, "failed", duration_seconds=round(time.perf_counter() - start, 3),
             error=f"{provider.name} failed for page {number}.",
-            version=MARKER_VERSION if command_failure else None,
+            version=marker_profile().version if command_failure else None,
             reasons=[exc.reason if command_failure else "provider_execution_failed"],
         ))
         return None
@@ -368,8 +368,11 @@ def _run_provider(provider, source, number, total, config, attempts, accepted):
         reasons = []
     reasons = [reason for reason in reasons[:32] if isinstance(reason, str)
                and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", reason)]
-    version = (MARKER_VERSION if provider.name == "marker" and isinstance(result.metadata, dict)
-               and result.metadata.get("provider_version") == MARKER_VERSION else None)
+    version = None
+    if provider.name == "marker" and isinstance(result.metadata, dict):
+        actual_version = result.metadata.get("provider_version")
+        if actual_version == marker_profile().version:
+            version = actual_version
     attempts.append(ProviderAttempt(
         provider.name, "ok" if ok else "low_quality", version=version,
         characters=result.characters if type(result.characters) is int and result.characters >= 0 else 0,
