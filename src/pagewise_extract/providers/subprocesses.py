@@ -98,7 +98,10 @@ def run_bounded(
         # Preserve the active exception, including Ctrl+C, when cleanup fails.
         original = sys.exc_info()[1]
         try:
-            _reap(process, session)
+            if session and original is not None and process.returncode is None:
+                _stop_group(process)
+            else:
+                _reap(process)
         except (OSError, subprocess.TimeoutExpired):
             failure = CommandFailure("cleanup_failed", "The provider command could not be reaped.")
             if original is not None:
@@ -112,15 +115,31 @@ def run_bounded(
                     pass
 
 
-def _reap(process, session):
+def _stop_group(process):
+    # Keep the leader unreaped until the last signal. Its PID reserves the
+    # group ID even if the leader exited while a descendant held a pipe open.
+    try:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        try:
+            time.sleep(_TEARDOWN_SECONDS)
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    finally:
+        process.wait(timeout=_TEARDOWN_SECONDS)
+
+
+def _reap(process):
     if process.poll() is not None:
         return
-    for signum, action in ((signal.SIGTERM, process.terminate), (getattr(signal, "SIGKILL", None), process.kill)):
+    for action in (process.terminate, process.kill):
         try:
-            if session:
-                os.killpg(process.pid, signum)
-            else:
-                action()
+            action()
         except OSError:
             if process.poll() is None:
                 raise

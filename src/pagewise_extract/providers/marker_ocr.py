@@ -114,6 +114,7 @@ class MarkerOCRExtractor(PageExtractor):
                 markdown = read_output(output / name / (name + ".md"), _MARKDOWN_LIMIT).decode("utf-8")
             except (ProgressError, UnicodeError):
                 raise CommandFailure("invalid_output", "Marker did not produce bounded UTF-8 Markdown.") from None
+            markdown = markdown.replace("\r\n", "\n")
             text = _logical_page_headings(markdown, prepared.logical_pages)
 
         status = text_quality_status(
@@ -140,6 +141,8 @@ _PAGE_MARKER = re.compile(r"^\{(\d+)\}" + re.escape(PAGE_BREAK) + r"[ \t]*$", re
 def _logical_page_headings(text: str, logical_pages: int) -> str:
     text = text.replace("\r\n", "\n")
     markers = list(_PAGE_MARKER.finditer(text))
+    if text.count(PAGE_BREAK) != len(markers):
+        raise CommandFailure("invalid_output", "Marker returned a malformed logical-page marker.")
     if logical_pages == 1:
         if not markers or (len(markers) == 1 and markers[0][1] == "0"):
             return _PAGE_MARKER.sub("", text).strip()

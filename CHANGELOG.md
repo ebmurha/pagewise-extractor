@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev13
+
+- Reject malformed Marker page separators before accepting OCR output.
+- Tear down the isolated POSIX subprocess group when its leader exits before a timeout.
+
 ## 1.0.0.dev12
 
 - Bound provider subprocess output and make timeout and interrupt cleanup portable.

@@ -16,7 +16,7 @@ from pagewise_extract import ExtractionConfig, process_pdf, validate_environment
 from pagewise_extract.markdown import page_filename
 from pagewise_extract.preprocessing import prepare_page_for_ocr
 from pagewise_extract.providers import subprocesses
-from pagewise_extract.providers.marker_ocr import MARKER_VERSION, MarkerRuntime
+from pagewise_extract.providers.marker_ocr import MARKER_VERSION, PAGE_BREAK, MarkerRuntime, _logical_page_headings
 from pagewise_extract.providers.subprocesses import CommandFailure, run_bounded
 from test_document import NOTICE, synthetic_pdf
 
@@ -52,6 +52,44 @@ class ProcessLifecycleTests(unittest.TestCase):
             process = self.run_child(code, "timeout")
         self.assertEqual(process.returncode, -9)
 
+    @unittest.skipUnless(os.name == "posix", "tests cleanup of an isolated POSIX process group")
+    def test_timeout_reaps_group_after_leader_exits(self):
+        import fcntl
+
+        descendant = """
+import fcntl, os, signal, sys, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+leader = int(sys.argv[1])
+with open('owned.lock', 'w') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    while os.getppid() == leader:
+        time.sleep(0.01)
+    Path('leader-exited').touch()
+    time.sleep(6)
+"""
+        leader = (
+            "import os, subprocess, sys;"
+            "subprocess.Popen((sys.executable, '-c', sys.argv[1], str(os.getpid())))"
+        )
+        with tempfile.TemporaryDirectory() as directory, patch.object(subprocesses, "_TEARDOWN_SECONDS", 0.2):
+            root = Path(directory)
+            with self.assertRaises(CommandFailure) as caught:
+                run_bounded((sys.executable, "-c", leader, descendant), b"", isolate=True, timeout=2,
+                            stdout_limit=1024, stderr_limit=1024, cwd=root)
+            self.assertEqual(caught.exception.reason, "timeout")
+            self.assertTrue((root / "leader-exited").is_file())
+            deadline = time.monotonic() + 1
+            with (root / "owned.lock").open("r+") as lock:
+                while True:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            self.fail("A descendant still holds the file after group cleanup.")
+                        time.sleep(0.01)
+
     def run_child(self, code, reason):
         processes = []
         spawn = subprocess.Popen
@@ -84,6 +122,17 @@ class ProcessLifecycleTests(unittest.TestCase):
 
 
 class MarkerTests(unittest.TestCase):
+    def test_logical_page_markers(self):
+        self.assertEqual(_logical_page_headings("Plain text", 1), "Plain text")
+        self.assertEqual(_logical_page_headings(f"{{0}}{PAGE_BREAK}\r\nFirst page", 1), "First page")
+        self.assertEqual(_logical_page_headings(f"{{0}}{PAGE_BREAK}\nFirst\n{{1}}{PAGE_BREAK}\nSecond", 2),
+                         "## Logical Page 1\n\nFirst\n\n## Logical Page 2\n\nSecond")
+        for text, pages in ((f"{{bad}}{PAGE_BREAK}", 1), (PAGE_BREAK, 1),
+                            (f"{{0}}{PAGE_BREAK}\nFirst\n{{bad}}{PAGE_BREAK}\n{{1}}{PAGE_BREAK}\nSecond", 2)):
+            with self.subTest(text=text), self.assertRaises(CommandFailure) as caught:
+                _logical_page_headings(text, pages)
+            self.assertEqual(caught.exception.reason, "invalid_output")
+
     def test_runtime_is_selected_read_only_and_stays_disabled(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -155,10 +204,9 @@ class MarkerTests(unittest.TestCase):
             "assert os.environ['HF_HUB_OFFLINE']=='1';"
             "assert (Path.cwd()/'prepared-page.pdf').is_file();"
             "print('private console transcript', file=sys.stderr);"
-            "sys.exit(7) if sys.argv[2]=='fail' else None;"
             "p=Path(sys.argv[1])/'prepared-page'; p.mkdir(parents=True);"
-            "(p/'prepared-page.md').write_text('Accepted controlled content. '"
-            "'![image](https://invalid.example/a.png)', encoding='utf-8')"
+            "text=sys.argv[2] or 'Accepted controlled content. ![image](https://invalid.example/a.png)';"
+            "(p/'prepared-page.md').write_text(text, encoding='utf-8')"
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -171,8 +219,8 @@ class MarkerTests(unittest.TestCase):
                 self.assertIn("--disable_multiprocessing", argv)
                 self.assertIn("--disable_image_extraction", argv)
                 output = argv[argv.index("--output_dir") + 1]
-                status = "fail" if len(work) == 2 else "ok"
-                return run_bounded((sys.executable, "-I", "-c", child, output, status), payload, **settings)
+                malformed = f"{{bad}}{PAGE_BREAK}" if len(work) == 2 else ""
+                return run_bounded((sys.executable, "-I", "-c", child, output, malformed), payload, **settings)
 
             with (patch.dict(os.environ, {"PAGEWISE_FAKE_SECRET": "secret"}),
                   patch(f"{ADAPTER}._authorized_runtime", return_value=MarkerRuntime(Path(sys.executable), root)),
@@ -185,7 +233,8 @@ class MarkerTests(unittest.TestCase):
                 self.assertEqual(len(successful), 2)
                 progress = first.progress_path.read_text("utf-8")
                 self.assertNotIn("private console transcript", progress)
-                self.assertIn("exit_failed", progress)
+                self.assertIn("invalid_output", progress)
+                self.assertNotIn(PAGE_BREAK, pages[1].read_text("utf-8"))
                 self.assertIn(MARKER_VERSION, progress)
                 second = process_pdf(pdf, root / "out", config=FORCED)
                 self.assertEqual(second.status, "ok")
