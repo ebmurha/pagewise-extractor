@@ -187,12 +187,13 @@ def _persist(source, root, source_hash, total, config, explicit_id, identifier, 
         final["completed_at"] = completed.isoformat()
         atomic_write_json(progress_path, final, identifier)
     except KeyboardInterrupt:
-        if committed is not None:
-            try:
-                interrupted = {**committed, "status": "interrupted", "completed_at": None}
-                atomic_write_json(progress_path, interrupted, identifier)
-            except (Exception, KeyboardInterrupt):
-                pass
+        try:
+            # A write can publish successfully before control returns here.
+            published = load_progress(progress_path)
+            if published is not None and published.get("run_id") == identifier and published.get("status") == "running":
+                atomic_write_json(progress_path, {**published, "status": "interrupted"}, identifier)
+        except (Exception, KeyboardInterrupt):
+            pass
         raise
 
     return ExtractionResult(
@@ -458,7 +459,8 @@ def _verify_checkpoint(progress, root, total, explicit_id, config):
             raise ValueError
         selected = sorted(map(int, records))
         high_water = progress["last_completed_page"]
-        if type(high_water) is not int or high_water != max(selected, default=0):
+        if (type(high_water) is not int or not 0 <= high_water <= total
+                or selected != list(range(1, high_water + 1))):
             raise ValueError
         expected_files = {_LOCK_NAME, PROGRESS_FILE_NAME, *(page_filename(n) for n in selected)}
         if "combined_markdown" in progress:

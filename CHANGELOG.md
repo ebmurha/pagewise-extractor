@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev11
+
+- Preserve published checkpoints when processing is interrupted.
+- Reject missing page records below the processing checkpoint cursor.
+
 ## 1.0.0.dev10
 
 - Resume verified processing runs by retrying only failed and unattempted physical pages.

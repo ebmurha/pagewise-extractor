@@ -401,6 +401,75 @@ class DurableProcessingTests(unittest.TestCase):
             process_pdf(self.pdf, self.output, config=NATIVE)
         self.assertEqual(prior.pages[0].output_file.read_bytes(), changed)
 
+    def test_interrupt_after_retry_checkpoint_preserves_recovered_page(self):
+        from pagewise_extract.providers.pdfium import PDFiumProvider
+
+        self.pdf.write_bytes(synthetic_pdf((NOTICE, False), ("", True)))
+        config = replace(NATIVE, combined_markdown=True)
+        first = process_pdf(self.pdf, self.output, config=config)
+        self.assertEqual(first.failed_pages, [2])
+
+        def interrupt(path, data, run_id):
+            self.assertTrue((path.parent / ".pagewise-extractor.lock").is_file())
+            atomic_write_json(path, data, run_id)
+            if data["status"] == "running" and data["pages"]["2"]["status"] == "ok":
+                raise KeyboardInterrupt
+
+        with (patch.object(PDFiumProvider, "_extract_page", return_value=("Recovered", "ok", [], False)),
+              patch("pagewise_extract.api.atomic_write_json", side_effect=interrupt),
+              self.assertRaises(KeyboardInterrupt)):
+            process_pdf(self.pdf, self.output, config=config)
+        checkpoint = json.loads(first.progress_path.read_bytes())
+        self.assertEqual(checkpoint["status"], "interrupted")
+        self.assertEqual(checkpoint["failed_pages"], [])
+        self.assertEqual(checkpoint["pages"]["2"]["status"], "ok")
+        self.assertFalse((first.output_dir / ".pagewise-extractor.lock").exists())
+        with patch("pagewise_extract.api.validate_environment", side_effect=AssertionError("unexpected preflight")):
+            resumed = process_pdf(self.pdf, self.output, config=config)
+        self.assertEqual((resumed.status, resumed.run_id, resumed.started_at), ("ok", first.run_id, first.started_at))
+        self.assertIn("Recovered", (resumed.output_dir / "document.md").read_text(encoding="utf-8"))
+
+    def test_interrupt_after_final_checkpoint_preserves_combined_proof(self):
+        config = replace(NATIVE, combined_markdown=True)
+        finalized = []
+
+        def interrupt(path, data, run_id):
+            self.assertTrue((path.parent / ".pagewise-extractor.lock").is_file())
+            atomic_write_json(path, data, run_id)
+            if data["status"] == "ok":
+                finalized.append((path.read_bytes(), path.stat().st_mtime_ns))
+                raise KeyboardInterrupt
+
+        with (patch("pagewise_extract.api.atomic_write_json", side_effect=interrupt),
+              self.assertRaises(KeyboardInterrupt)):
+            process_pdf(self.pdf, self.output, config=config)
+        root, = self.output.iterdir()
+        self.assertFalse((root / ".pagewise-extractor.lock").exists())
+        path = root / "progress.json"
+        self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), finalized[0])
+        with patch("pagewise_extract.api.atomic_write_json", side_effect=AssertionError("unexpected write")):
+            reused = process_pdf(self.pdf, self.output, config=config)
+        self.assertEqual(reused.status, "ok")
+        self.assertIn("combined_markdown", json.loads(path.read_bytes()))
+
+    def test_checkpoint_rejects_missing_record_and_file_below_cursor(self):
+        self.pdf.write_bytes(synthetic_pdf((NOTICE, False), (NOTICE, False), ("", True)))
+        first = process_pdf(self.pdf, self.output, config=NATIVE)
+        manifest = json.loads(first.progress_path.read_bytes())
+        self.assertEqual((manifest["last_completed_page"], manifest["failed_pages"]), (3, [3]))
+        del manifest["pages"]["2"]
+        first.progress_path.write_text(json.dumps(manifest), encoding="utf-8")
+        first.pages[1].output_file.unlink()
+
+        def files():
+            return {path.name: (path.read_bytes(), path.stat().st_mtime_ns) for path in first.output_dir.iterdir()}
+
+        before = files()
+        with (patch("pagewise_extract.api.validate_environment", side_effect=AssertionError("unexpected preflight")),
+              self.assertRaises(ProgressError)):
+            process_pdf(self.pdf, self.output, config=NATIVE)
+        self.assertEqual(files(), before)
+
     def test_checkpoint_rejects_legacy_manifest_and_tampered_artifacts(self):
         self.pdf.write_bytes(synthetic_pdf((NOTICE, False), ("", True)))
         config = replace(NATIVE, combined_markdown=True)
