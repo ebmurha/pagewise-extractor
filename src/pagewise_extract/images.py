@@ -13,6 +13,7 @@ from struct import unpack
 
 from .config import MAX_IMAGE_INLINE_BYTES, ExtractOptions, ImageOptions, boxes_overlap
 from .exceptions import ConfigurationError, DependencyMissingError, InvalidInputError, ProviderError
+from .jpeg import jpeg_size
 from .models import Diagnostic, ImageArtifact, ImageResult, RegionGeometry
 from .preprocessing import region_transform
 from .providers.base import PDF_MIME_TYPE
@@ -23,7 +24,6 @@ _KINDS = {
 }
 _APPEARANCE = ("placement_unavailable", "mask_and_page_appearance_unverified")
 _IMAGE_ID = re.compile(r"p[0-9]{4}-[erc][0-9]{5}")
-_SOF_MARKERS = frozenset((0xC0, 0xC1, 0xC2))
 _IMAGE_CODES = {
     "image_object_limit": "The PDF image inspection limit was reached.",
     "image_depth_limit": "A nested form was beyond the image inspection depth.",
@@ -95,31 +95,6 @@ class _BoundedOutput(io.BytesIO):
         if self.tell() + len(data) > self.limit:
             raise _ImageByteLimit
         return super().write(data)
-
-
-def _jpeg_size(data: bytes):
-    """Return dimensions of a self-contained baseline/extended/progressive JPEG."""
-    if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
-        return None
-    pos, size = 2, None
-    for _ in range(4096):
-        if pos + 4 >= len(data) or data[pos] != 0xFF:
-            return None
-        while pos < len(data) and data[pos] == 0xFF:
-            pos += 1
-        if pos + 3 >= len(data):
-            return None
-        marker = data[pos]
-        length = int.from_bytes(data[pos + 1:pos + 3], "big")
-        if length < 2 or pos + 1 + length >= len(data):
-            return None
-        if marker in _SOF_MARKERS and length >= 11:
-            height, width = unpack(">HH", data[pos + 4:pos + 8])
-            size = (width, height) if width and height else None
-        if marker == 0xDA:
-            return size
-        pos += length + 1
-    return None
 
 
 def _png_size(data: bytes):
@@ -252,7 +227,7 @@ class ImageCollector:
             self.issue("image_byte_limit")
         elif filters == ["DCTDecode"]:
             data = bytes(obj.get_data())
-            if len(data) != nbytes or _jpeg_size(data) != size:
+            if len(data) != nbytes or jpeg_size(data) != size or not _decodes_as(obj, size):
                 self.issue("image_unsupported")
             else:
                 self._add(number, key, "embedded_original", "image/jpeg", size, data, limitations=_APPEARANCE)
@@ -330,6 +305,16 @@ class ImageCollector:
             tuple(self.pages), tuple(self.artifacts), tuple(self.warnings.values()), tuple(self.errors.values()),
             self.options.max_inline_bytes,
         )
+
+
+def _decodes_as(obj, size) -> bool:
+    from pypdfium2 import PdfiumError
+
+    try:
+        with closing(obj.get_bitmap(render=False)) as bitmap:
+            return (bitmap.width, bitmap.height) == size
+    except PdfiumError:
+        return False
 
 
 def image_filename(artifact: ImageArtifact) -> str:
@@ -423,7 +408,7 @@ def validate_images(
         encoded_bytes += artifact.byte_length
         used.add(kind)
         original = artifact.kind == "embedded_original"
-        size = _jpeg_size(artifact.data) if original else _png_size(artifact.data)
+        size = jpeg_size(artifact.data) if original else _png_size(artifact.data)
         if (size != (artifact.width, artifact.height)
                 or artifact.mime_type != ("image/jpeg" if original else "image/png")):
             raise ProviderError("Invalid image payload format or dimensions.")

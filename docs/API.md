@@ -79,7 +79,7 @@ for artifact in images.artifacts:
     use_image_bytes = artifact.data
 ```
 
-Each occurrence has its own ID even when its encoded bytes match another occurrence. An original JPEG is the directly embedded DCT stream. With `pagewise-extract[images]` and `decode_embedded=True`, supported other streams can be decoded into PNG. Embedded results have unknown PDF placement and may omit separate masks, clipping, transforms, and page appearance. Select `rendered` or `cropped` for page appearance. Those PNGs carry physical page numbers, actual DPI, and top-left raster geometry. An empty result on a page with no images is successful. Unsupported streams and exhausted limits are reported in the image status and diagnostics.
+Each occurrence has its own ID even when its encoded bytes match another occurrence. An original JPEG is a directly embedded 8-bit DCT stream that passes frame and scan checks and PDFium object decoding. The returned bytes match the source stream. With `pagewise-extract[images]` and `decode_embedded=True`, supported other streams can be decoded into PNG. Embedded results have unknown PDF placement and may omit separate masks, clipping, transforms, and page appearance. Select `rendered` or `cropped` for page appearance. Those PNGs carry physical page numbers, actual DPI, and top-left raster geometry. An empty result on a page with no images is successful. Unsupported streams and exhausted limits are reported in the image status and diagnostics.
 
 `ImageOptions` accepts distinct `kinds` (`embedded`, `rendered`, `cropped`), physical `pages`, and `render_dpi` from 72 to 600. To crop, supply `crops={2: ((0, 0, 300, 400),)}` with the `cropped` kind. Boxes are half-open raster coordinates. For combined OCR and image extraction, pass `ExtractOptions(image_options=...)` or a JSON profile with an `image_options` object. Set `prepared_regions=True` with the `cropped` kind and matching OCR DPI to get the existing prepared regions. Combined extraction reserves text status and physical spans for text. A usable text result with incomplete requested images has status `partial_failure`.
 
@@ -92,7 +92,7 @@ pagewise-extract extract scan.pdf --image-kind embedded --decode-embedded --form
 
 ## Markdown and file exports
 
-`to_markdown(result)` and `to_page_markdown(result, physical_page_number)` serialize an existing document. PDF Markdown uses physical page order and marks blank and held pages. `--format markdown` writes document Markdown to stdout.
+`to_markdown(result)` and `to_page_markdown(result, physical_page_number)` serialize an existing document. PDF Markdown uses physical page order and marks blank and held pages. Image markup and raw HTML from the source are escaped as text. `--format markdown` writes document Markdown to stdout.
 
 ```python
 from pagewise_extract import export_result

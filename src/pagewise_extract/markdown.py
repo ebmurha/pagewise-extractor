@@ -1,5 +1,6 @@
 """Markdown output helpers."""
 
+import re
 from pathlib import Path
 
 from .exceptions import ConfigurationError
@@ -7,6 +8,7 @@ from .models import DocumentResult, LayoutArtifact
 
 PAGE_FILENAME_TEMPLATE = "page_{page:04d}.md"
 FAILURE_PLACEHOLDER = "OCR FAILED"
+_HTML_OPENING = re.compile(r"<(?=/?[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?(?:[\s/>]|$)|[!?])", re.IGNORECASE)
 
 
 def page_filename(page_number: int) -> str:
@@ -84,6 +86,12 @@ def _image_links(result, page_number, files):
     return "\n".join(links)
 
 
+def _inert_source_markup(body: str) -> str:
+    # One opener covers both inline and reference Markdown images.
+    body = body.replace("![", r"!\[")
+    return _HTML_OPENING.sub("&lt;", body)
+
+
 def to_page_markdown(result: DocumentResult, page_number: int, *, image_files=None) -> str:
     """Serialize one physical page from its existing text span."""
     if (not isinstance(result, DocumentResult) or result.source_type != "application/pdf"
@@ -99,7 +107,7 @@ def to_page_markdown(result: DocumentResult, page_number: int, *, image_files=No
         text = {"blank": "_Blank page._", "quality_unresolved": "_Page held: unresolved text._",
                 "failed": "_Page held: extraction failed._"}.get(ref.status, "_Page held._")
         artifacts = []
-    body = _page_body(page_number, text, artifacts)
+    body = _inert_source_markup(_page_body(page_number, text, artifacts))
     links = _image_links(result, page_number, image_files)
     return f"{body.rstrip()}\n\n{links}\n" if links else body
 
@@ -116,5 +124,5 @@ def to_markdown(result: DocumentResult, *, image_files=None) -> str:
         artifacts = _supplement(result, None, text)
         if artifacts:
             text += "\n\n" + _layout_artifacts_markdown(artifacts, text)
-        return text + "\n"
+        return _inert_source_markup(text) + "\n"
     return "_Document held: unresolved text._\n"

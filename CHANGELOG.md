@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev5
+
+- Reject malformed embedded JPEG streams before returning original image bytes.
+- Render source image markup as text in document and page Markdown exports.
+
 ## 1.0.0.dev4
 
 - Extract original embedded JPEGs and optionally collect decoded, rendered, or cropped PNGs from PDFs.

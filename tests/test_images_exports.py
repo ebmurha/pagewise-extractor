@@ -15,6 +15,7 @@ from unittest.mock import patch
 from pagewise_extract import (
     ConfigurationError, ExportError, ExtractOptions, ImageOptions, InvalidInputError, PreprocessOptions,
     ProviderError, UnsupportedCapabilityError, export_result, extract, extract_images, normalize_result, to_markdown,
+    to_page_markdown,
 )
 from pagewise_extract.models import LayoutArtifact, PageReference, ProviderResult
 from pagewise_extract.providers import pdfium, rapidocr
@@ -35,6 +36,23 @@ def cli(*args):
 
 
 class EmbeddedImageTests(unittest.TestCase):
+    def test_malformed_jpeg_frames_and_scans_are_incomplete(self):
+        frame = JPEG.index(b"\xff\xc0")
+        scan = JPEG.index(b"\xff\xda")
+        entropy = scan + 2 + int.from_bytes(JPEG[scan + 2:scan + 4], "big")
+        for label, payload in (
+            ("empty frame", JPEG[:frame + 9] + b"\0" + JPEG[frame + 10:]),
+            ("invalid sampling", JPEG[:frame + 11] + b"\x01" + JPEG[frame + 12:]),
+            ("unknown scan component", JPEG[:scan + 5] + b"\x09" + JPEG[scan + 6:]),
+            ("invalid scan range", JPEG[:scan + 7] + b"\x01" + JPEG[scan + 8:]),
+            ("empty scan", JPEG[:entropy] + JPEG[-2:]),
+        ):
+            with self.subTest(label=label):
+                content = synthetic_pdf(("", True), raster=(2, 2, payload), jpeg=True)
+                result = extract_images(content)
+                self.assertEqual((result.status, result.artifacts), ("partial_failure", ()))
+                self.assertIn("image_unsupported", [warning.code for warning in result.warnings])
+
     def test_base_image_only_jpeg_occurrences_and_limits(self):
         from pypdfium2 import PdfDocument, PdfPage
 
@@ -125,6 +143,19 @@ class EmbeddedImageTests(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("PIL"), "requires images extra")
 class RasterImageTests(unittest.TestCase):
+    def test_standalone_progressive_jpeg_remains_byte_exact(self):
+        from PIL import Image
+
+        with Image.new("L", (19, 26), 127) as image, io.BytesIO() as buffer:
+            image.save(buffer, format="JPEG", progressive=True)
+            payload = buffer.getvalue()
+        self.assertIn(b"\xff\xc2", payload)
+        pdf = synthetic_pdf(("", True), raster=(19, 26, payload), jpeg=True)
+        result = extract_images(pdf)
+        self.assertEqual(result.status, "ok")
+        artifact, = result.artifacts
+        self.assertEqual((artifact.width, artifact.height, artifact.data), (19, 26, payload))
+
     def test_decoded_pixels_rotated_render_and_crop_geometry(self):
         from PIL import Image
 
@@ -162,6 +193,41 @@ class RasterImageTests(unittest.TestCase):
 
 
 class ExportTests(unittest.TestCase):
+    def test_source_image_markup_is_inert_in_document_and_page_exports(self):
+        text = (
+            "**Caption** ![inline](https://example.invalid/inline.png)\n\n"
+            "![reference][photo]\n\n[photo]: https://example.invalid/reference.png\n\n"
+            '<picture><SOURCE srcset="https://example.invalid/responsive.png">'
+            '<Img src="https://example.invalid/photo.png"></picture>'
+        )
+        artifact = LayoutArtifact("caption", 1, text='<svg><image href="local.png" /></svg>')
+        result = normalize_result(
+            ProviderResult(text, "ok", page_refs=[PageReference(1, 0, len(text), "ok")],
+                           layout_artifacts=[artifact]),
+            source_sha256="a" * 64, source_type="application/pdf", provider_id="example", provider_version="1",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "out"
+            export_result(result, target, markdown=True, pages=True)
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ["document.md", "page_0001.md"])
+            self.assertEqual((target / "document.md").read_text(encoding="utf-8"), to_markdown(result))
+            self.assertEqual((target / "page_0001.md").read_text(encoding="utf-8"), to_page_markdown(result, 1))
+        self.assertEqual(result.text, text)
+        standalone = normalize_result(
+            ProviderResult(text, "ok", layout_artifacts=[artifact]), source_sha256="b" * 64,
+            source_type="text/plain", provider_id="example", provider_version="1",
+        )
+        for markdown in (to_markdown(result), to_page_markdown(result, 1), to_markdown(standalone)):
+            self.assertIn("**Caption**", markdown)
+            self.assertIn(r"!\[inline]", markdown)
+            self.assertIn(r"!\[reference][photo]", markdown)
+            self.assertIn("&lt;Img", markdown)
+            self.assertIn("&lt;SOURCE", markdown)
+            self.assertIn("&lt;image", markdown)
+            self.assertIn("https://example.invalid/inline.png", markdown)
+            self.assertNotIn("![", markdown)
+            self.assertNotRegex(markdown, r"(?i)<(?:img|picture|source|svg|image)\b")
+
     def test_pure_serialization_and_independent_output_modes(self):
         text = "Résumé\n\n| Name |\n| --- |\n\n"
         provider = ProviderResult(text, "ok", page_refs=[
