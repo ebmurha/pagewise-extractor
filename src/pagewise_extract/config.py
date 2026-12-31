@@ -232,9 +232,9 @@ class ExtractOptions:
 @dataclass(slots=True)
 class ExtractionConfig:
     text_provider: str = "pymupdf"
-    ocr_provider: str = "marker"
+    ocr_provider: str | None = "marker"
     fallback_provider: str | None = "ollama"
-    fallback_enabled: bool = True
+    fallback_enabled: bool = False
     force_ocr: bool = False
     force_fallback: bool = False
     min_text_chars: int = 50
@@ -252,6 +252,10 @@ class ExtractionConfig:
     fail_fast: bool = False
     resume: bool = True
     separate_runs: bool = False
+    language: str | None = None
+    ocr_model: str | None = None
+    model_cache: str | Path | None = None
+    min_ocr_confidence: float | None = None
 
     @classmethod
     def from_env(cls) -> "ExtractionConfig":
@@ -265,6 +269,9 @@ class ExtractionConfig:
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
+        for name in ("language", "ocr_model", "model_cache", "min_ocr_confidence"):
+            if data[name] is None:
+                del data[name]
         for key, value in list(data.items()):
             if isinstance(value, Path):
                 data[key] = str(value)
@@ -276,3 +283,63 @@ class ExtractionConfig:
     def hash(self) -> str:
         payload = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def local_options(self) -> ExtractOptions:
+        """Map the compatible PDFium configuration to the document route."""
+        selected = self.ocr_provider == "rapidocr"
+        settings = {name: getattr(self, name) for name in (
+            "language", "ocr_model", "model_cache", "min_ocr_confidence",
+        ) if getattr(self, name) is not None}
+        return ExtractOptions(
+            ocr=("always" if self.force_ocr else "auto") if selected else "never",
+            min_text_chars=self.min_text_chars, render_dpi=self.render_dpi,
+            preprocessing=PreprocessOptions(split="auto") if selected and self.detect_two_up else None,
+            **settings,
+        )
+
+    def validate(self) -> None:
+        if any(type(getattr(self, name)) is not bool for name in (
+            "fallback_enabled", "force_ocr", "force_fallback", "validate_text_quality", "prefer_visual_tables",
+            "detect_two_up", "fail_fast", "resume", "separate_runs",
+        )):
+            raise ConfigurationError("Processing switches must be boolean.")
+        if self.output_format != "markdown":
+            raise ConfigurationError("Only Markdown processing output is supported.")
+        if self.force_ocr and self.force_fallback:
+            raise ConfigurationError("Choose either forced OCR or forced fallback.")
+        for name in ("min_text_chars", "min_ocr_chars"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ConfigurationError(f"{name} must be a nonnegative integer.")
+        if self.fallback_provider not in (None, "ollama"):
+            raise ConfigurationError("Choose ollama or none for the fallback provider.")
+        if (self.fallback_enabled or self.force_fallback) and self.fallback_provider != "ollama":
+            raise ConfigurationError("Enabled fallback requires fallback_provider='ollama'.")
+        if self.force_ocr and self.ocr_provider is None:
+            raise ConfigurationError("Forced OCR requires an enabled OCR provider.")
+        if self.text_provider == "pdfium":
+            if (self.ocr_provider not in (None, "rapidocr") or self.fallback_enabled or self.force_fallback
+                    or self.prefer_visual_tables or not self.validate_text_quality):
+                raise ConfigurationError("PDFium processing requires native quality checks, visual tables off, "
+                                         "no fallback, and either RapidOCR or no OCR.")
+            self.local_options().validate()
+        elif self.text_provider != "pymupdf" or self.ocr_provider not in (None, "marker"):
+            raise ConfigurationError("Choose PDFium with optional RapidOCR or PyMuPDF with optional Marker.")
+        if self.ocr_provider != "rapidocr" and any(getattr(self, name) is not None for name in (
+            "language", "ocr_model", "model_cache", "min_ocr_confidence",
+        )):
+            raise ConfigurationError("The local OCR options require RapidOCR.")
+        if type(self.marker_render_dpi) is not int or not 72 <= self.marker_render_dpi <= 600:
+            raise ConfigurationError("marker_render_dpi must be within 72 to 600.")
+        if type(self.render_dpi) is not int or not 72 <= self.render_dpi <= 600:
+            raise ConfigurationError("render_dpi must be within 72 to 600.")
+        if (self.fallback_enabled or self.force_fallback) and self.ollama_endpoint:
+            from urllib.parse import urlsplit
+
+            try:
+                endpoint = urlsplit(self.ollama_endpoint if "://" in self.ollama_endpoint
+                                    else "http://" + self.ollama_endpoint)
+                if endpoint.username is not None or endpoint.password is not None or endpoint.query or endpoint.fragment:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ConfigurationError("Use an Ollama endpoint without credentials or query parameters.") from None

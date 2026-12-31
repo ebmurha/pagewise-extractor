@@ -116,7 +116,7 @@ class PackageApiTests(unittest.TestCase):
                 characters=54,
             ),
         ):
-            result = self.run_with_patches()
+            result = self.run_with_patches(config=ExtractionConfig(fallback_enabled=True))
 
         self.assertEqual(result.status, "ok")
         self.assertEqual(result.pages[0].status, "fallback_ok")

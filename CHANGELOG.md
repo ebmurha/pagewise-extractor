@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev8
+
+- Expose compatible PDF processing APIs and the `pagewise-extract process` command.
+- Checkpoint physical page Markdown and verify matching completed runs before reuse.
+- Require explicit selection for fallback OCR.
+
 ## 1.0.0.dev7
 
 - Derive Docling capability evidence from retained layout and tables.

@@ -36,9 +36,12 @@ def _page_body(page_number, content, layout_artifacts):
 
 def write_failure_markdown(output_dir: Path, page_number: int, error_message: str) -> Path:
     page_path = output_dir / page_filename(page_number)
-    body = f"# Page {page_number}\n\n{FAILURE_PLACEHOLDER}\n\nError: {error_message}\n"
-    page_path.write_text(body, encoding="utf-8")
+    page_path.write_text(_failure_body(page_number, error_message), encoding="utf-8")
     return page_path
+
+
+def _failure_body(page_number: int, error_message: str) -> str:
+    return f"# Page {page_number}\n\n{FAILURE_PLACEHOLDER}\n\nError: {error_message}\n"
 
 
 def _layout_artifacts_markdown(

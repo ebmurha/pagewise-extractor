@@ -17,6 +17,8 @@ from .exceptions import (
     DependencyMissingError,
     ExtractionError,
     ExportError,
+    ConcurrencyError,
+    ProgressError,
     InvalidInputError,
     UnsupportedCapabilityError,
 )
@@ -62,6 +64,11 @@ def build_parser() -> argparse.ArgumentParser:
     images.add_argument("--format", choices=("json",), default="json")
     _image_arguments(images, "--kind")
     _export_arguments(images)
+    from .legacy_cli import add_processing_arguments
+
+    processing = commands.add_parser("process", help="Process a PDF into durable page Markdown", allow_abbrev=False)
+    add_processing_arguments(processing)
+    processing.add_argument("--format", choices=("text", "json"), default="text")
     doctor = commands.add_parser("doctor", help="Show native and local OCR readiness", allow_abbrev=False)
     doctor.add_argument("--profile", type=Path)
     doctor.add_argument("--provider", default=argparse.SUPPRESS)
@@ -97,7 +104,7 @@ def _model_arguments(parser: argparse.ArgumentParser) -> None:
 def _json_requested(argv: list[str]) -> bool:
     if argv and argv[0] == "images":
         return True
-    if not argv or argv[0] != "extract":
+    if not argv or argv[0] not in ("extract", "process"):
         return False
     output_format = "text"
     for index, token in enumerate(argv[1:], start=1):
@@ -234,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
         json_mode = args.format == "json"
         logger = logging.Logger(__name__, level=logging.INFO)
         logger.addHandler(logging.StreamHandler(sys.stderr))
+        if args.command == "process":
+            return _run_processing(args, logger)
         options = _options(args)
         data, rendered_output, result = _run_output(args, options, logger)
     except KeyboardInterrupt:
@@ -250,6 +259,10 @@ def main(argv: list[str] | None = None) -> int:
         return _error("dependency_missing", str(exc), 4, json_mode)
     except ExportError as exc:
         return _error("export_failed", str(exc), 4, json_mode)
+    except ConcurrencyError as exc:
+        return _error("processing_locked", str(exc), 4, json_mode)
+    except ProgressError as exc:
+        return _error("progress_failed", str(exc), 4, json_mode)
     except UnsupportedCapabilityError as exc:
         return _error("unsupported_capability", str(exc), 4, json_mode)
     except ExtractionError as exc:
@@ -262,6 +275,27 @@ def main(argv: list[str] | None = None) -> int:
             print(rendered_output, end="" if args.format == "markdown" else "\n")
         if result.status != "ok":
             print(f"Extraction status: {result.status}", file=sys.stderr)
+    return 0 if result.status == "ok" else 3
+
+
+def _run_processing(args, logger):
+    from .api import process_pdf
+    from .environment import validate_environment
+    from .legacy_cli import _format_environment_report, processing_config
+
+    config = processing_config(args)
+    if args.validate_environment:
+        report = validate_environment(config)
+        print(json.dumps(report.to_dict()) if args.format == "json" else _format_environment_report(report))
+        return 4 if report.has_fatal_errors else 0
+    if not args.input_pdf:
+        raise ConfigurationError("A PDF path is required for processing.")
+    with _quiet_provider_output():
+        result = process_pdf(args.input_pdf, args.output_root, config=config, run_id=args.run_id, logger=logger)
+    if args.format == "json":
+        print(json.dumps(result.to_dict()))
+    else:
+        print(f"status={result.status} output_dir={result.output_dir}")
     return 0 if result.status == "ok" else 3
 
 

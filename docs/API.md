@@ -107,6 +107,31 @@ pagewise-extract extract scan.pdf --image-kind embedded --export-dir exported \
 
 Each export flag works independently. Page files require physical PDF references. Image export uses the bytes already collected, and exported Markdown links to any images written alongside it. The destination must be new with an existing, writable parent. Pagewise stages the selected files and publishes the complete directory with an exclusive rename. JSON reports relative filenames in the export receipt. Use `--inline-images` for bounded base64 JSON instead of image file export.
 
+## Durable PDF processing
+
+Use `process_pdf()` when page Markdown and progress should be written during extraction. The base wheel supports persisted native PDF extraction through PDFium.
+
+```python
+from pathlib import Path
+from pagewise_extract import ExtractionConfig, process_pdf
+
+config = ExtractionConfig(
+    text_provider="pdfium", ocr_provider=None, fallback_provider=None,
+    prefer_visual_tables=False,
+)
+result = process_pdf(Path("source.pdf"), Path("output"), config=config)
+```
+
+```sh
+pagewise-extract process source.pdf --output-root output --text-provider pdfium --ocr-provider none --no-visual-tables --no-fallback --format json
+```
+
+Pagewise stores physical page files such as `page_0001.md` and `progress.json` under the input SHA-256. Add `--separate-runs` to use a distinct child directory for each run. Run IDs are portable ASCII filename segments. Each committed page is recorded with its size and SHA-256. Matching completed runs can be reused after artifact verification. Existing incomplete, incompatible, or changed output requires a separate run. `--fail-fast` stops after the first failed page. Exit 3 reports a recorded partial or failed run, and exit 4 reports dependency, lock, or progress failures.
+
+With the `ocr` extra and prepared models, select `ocr_provider="rapidocr"` or `--ocr-provider rapidocr`. `force_ocr` selects OCR for every page. Set `detect_two_up=False` or `--no-two-up-detection` to disable automatic region preparation. A scan without usable text is held. A verified blank page has zero characters and an explicit blank marker.
+
+The compatibility configuration also recognizes the PyMuPDF, Marker and Ollama selections. This development wheel reports Marker and Ollama execution as unavailable. Fallback defaults to off and requires `fallback_enabled=True` or an explicit forced fallback selection. Use `validate_environment(config)` or `process --validate-environment` with the selected provider flags to check dependencies. The original distribution keeps its separate import and command.
+
 ## Providers
 
 Select the optional Docling provider for native PDF layout and tables. Install the CPU dependencies and prepare the local model files described in the [packaging guide](PACKAGING.md). Use an extraction profile such as:

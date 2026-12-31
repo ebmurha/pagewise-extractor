@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
+import stat
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,8 @@ from .models import PageExtractionResult
 
 SCHEMA_VERSION = "1.0"
 PROGRESS_FILE_NAME = "progress.json"
+MAX_PROGRESS_BYTES = 32 * 1024 * 1024
+MAX_MARKDOWN_BYTES = 16 * 1024 * 1024
 
 
 def utc_now() -> datetime:
@@ -23,21 +28,101 @@ def utc_now() -> datetime:
 def atomic_write_json(path: Path, data: dict[str, Any], run_id: str) -> None:
     try:
         data["updated_at"] = utc_now().isoformat()
-        tmp_path = path.with_name(f"{path.name}.{run_id}.tmp")
-        with tmp_path.open("w", encoding="utf-8") as file_obj:
-            json.dump(data, file_obj, indent=2)
-        os.replace(tmp_path, path)
-    except Exception as exc:
-        raise ProgressError(f"Unable to write progress file {path}: {exc}") from exc
+        payload = json.dumps(data, indent=2, allow_nan=False).encode("utf-8")
+    except (ValueError, TypeError, RecursionError):
+        raise ProgressError("Unable to serialize processing progress.") from None
+    atomic_write_file(path, payload, MAX_PROGRESS_BYTES, replace=True)
+
+
+def atomic_write_file(path: Path, payload: bytes, limit: int, *, replace: bool = False) -> None:
+    if len(payload) > limit:
+        raise ProgressError("Processing output exceeds its file size limit.")
+    temporary = None
+    try:
+        _plain_parents(path.parent)
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, prefix=".pagewise-write-",
+                                         suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _plain_parents(path.parent)
+        if replace:
+            if os.path.lexists(path):
+                _plain_file(path)
+            os.replace(temporary, path)
+        elif os.name == "nt":
+            os.rename(temporary, path)
+        else:
+            os.link(temporary, path, follow_symlinks=False)
+    except OSError:
+        raise ProgressError("Unable to commit the processing output file.") from None
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                # An orphan is rejected on the next run.
+                pass
+
+
+def _plain_parents(directory: Path) -> None:
+    for path in (*reversed(directory.parents), directory):
+        info = path.lstat()
+        if (not stat.S_ISDIR(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise OSError("Processing path is not a plain directory.")
+
+
+def _plain_file(path: Path):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise OSError("Processing output is not a plain file.")
+    return info
+
+
+def read_output(path: Path, limit: int) -> bytes:
+    try:
+        _plain_parents(path.parent)
+        before = _plain_file(path)
+        if before.st_size > limit:
+            raise OSError("Output exceeds its file size limit.")
+        with open(path, "rb", opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NOFOLLOW", 0))) as stream:
+            if not os.path.samestat(before, os.fstat(stream.fileno())):
+                raise OSError("Output identity changed.")
+            payload = stream.read(limit + 1)
+        after = _plain_file(path)
+        if (not os.path.samestat(before, after) or len(payload) != before.st_size
+                or before.st_mtime_ns != after.st_mtime_ns or len(payload) > limit):
+            raise OSError("Output changed while it was read.")
+        return payload
+    except OSError:
+        raise ProgressError("Unable to verify the processing output file.") from None
 
 
 def load_progress(path: Path) -> dict[str, Any] | None:
-    if not path.exists():
+    if not os.path.lexists(path):
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        raise ProgressError(f"Unable to read progress file {path}: {exc}") from exc
+        data = json.loads(read_output(path, MAX_PROGRESS_BYTES), object_pairs_hook=_unique_json_keys,
+                          parse_constant=_invalid_json_constant)
+        if not isinstance(data, dict):
+            raise ValueError
+        return data
+    except (ValueError, RecursionError):
+        raise ProgressError("Invalid processing progress file.") from None
+
+
+def _unique_json_keys(pairs):
+    data = dict(pairs)
+    if len(pairs) != len(data):
+        raise ValueError("Duplicate progress field.")
+    return data
+
+
+def _invalid_json_constant(_constant):
+    raise ValueError("Non-finite progress value.")
 
 
 def build_baseline_progress(
@@ -95,12 +180,14 @@ def progress_matches(
     )
 
 
-def page_progress_record(page: PageExtractionResult) -> dict[str, Any]:
+def page_progress_record(page: PageExtractionResult, payload: bytes) -> dict[str, Any]:
     return {
         "status": page.status,
         "characters": page.characters,
         "duration_seconds": page.duration_seconds,
         "output_file": str(page.output_file),
+        "output_bytes": len(payload),
+        "output_sha256": hashlib.sha256(payload).hexdigest(),
         "processed_at": utc_now().isoformat(),
         "final_provider": page.final_provider,
         "fallback_used": page.fallback_used,
