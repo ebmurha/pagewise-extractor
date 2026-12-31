@@ -1,14 +1,14 @@
 """Resolve explicitly selected providers without importing other adapters."""
 
-from importlib.metadata import entry_points, version
+from importlib.metadata import PackageNotFoundError, entry_points, version
 
 from ..config import IDENTIFIER, MIME_TYPE, ExtractOptions
-from ..exceptions import ConfigurationError, DependencyMissingError, ProviderError
+from ..exceptions import ConfigurationError, DependencyMissingError, ProviderError, UnsupportedCapabilityError
 from ..models import ProviderCapability
 from .base import CONTRACT_VERSION, Provider
 
 ENTRY_POINT_GROUP = "pagewise_extract.providers"
-BUILTIN_PROVIDERS = ("pdfium", "rapidocr")
+BUILTIN_PROVIDERS = ("pdfium", "rapidocr", "docling")
 
 
 def _load_pdfium():
@@ -50,6 +50,10 @@ def resolve_provider(options: ExtractOptions, local) -> Provider:
             provider = _load_pdfium()
         elif name == "rapidocr":
             provider = _load_rapidocr()
+        elif name == "docling":
+            from .docling import DoclingProvider
+
+            provider = DoclingProvider()
         elif name in local:
             provider = local[name]
         else:
@@ -59,13 +63,17 @@ def resolve_provider(options: ExtractOptions, local) -> Provider:
     except Exception:
         raise ProviderError("The selected provider could not be initialized.") from None
     _validate_provider(provider, name)
+    if not set(options.capabilities).issubset(provider.capabilities):
+        raise UnsupportedCapabilityError("Select a provider that supports the requested capabilities.")
     try:
         availability = provider.validate(options)
-    except (ConfigurationError, DependencyMissingError) as exc:
+    except (ConfigurationError, DependencyMissingError, UnsupportedCapabilityError) as exc:
         if name in BUILTIN_PROVIDERS:
             raise
         if isinstance(exc, ConfigurationError):
             raise ConfigurationError("The selected provider rejected its configuration.") from None
+        if isinstance(exc, UnsupportedCapabilityError):
+            raise UnsupportedCapabilityError("The selected provider cannot fulfill the requested configuration.") from None
         raise DependencyMissingError("Install the selected provider and its dependencies.") from None
     except ImportError:
         raise DependencyMissingError("Install the selected provider and its dependencies.") from None
@@ -106,7 +114,11 @@ def provider_inventory() -> dict[str, str]:
     sources = _installed_entries()
     capability = check_pdfium()
     installed = f"available (pypdfium2 {version('pypdfium2')})" if capability.available else "unavailable"
+    try:
+        docling = f"installed (docling-slim {version('docling-slim')}; select it to check local models)"
+    except PackageNotFoundError:
+        docling = "unavailable (install pagewise-extract[docling])"
     return {
-        name: installed if name == "pdfium" else "installed entry point (unchecked)"
-        for name in sorted({"pdfium", *sources})
+        name: {"pdfium": installed, "docling": docling}.get(name, "installed entry point (unchecked)")
+        for name in sorted({"pdfium", "docling", *sources})
     }

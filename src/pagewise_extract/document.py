@@ -25,6 +25,7 @@ from .exceptions import (
 from .models import (
     Diagnostic, DocumentResult, PageReference, ProviderAttempt, ProviderResult, RegionGeometry, RegionOutcome,
 )
+from .layout import normalize_layout
 from .providers.base import CONTRACT_VERSION, OCR_IMAGE_TYPES, PDF_MIME_TYPE, Provider, ProviderRequest, has_pdf_header
 from .providers.registry import BUILTIN_PROVIDERS, resolve_provider
 
@@ -41,6 +42,14 @@ _DIAGNOSTIC_MESSAGES = {
     "ocr_invalid_result": "RapidOCR returned an invalid recognition result.",
     "ocr_render_limit": "The PDF page exceeds the OCR render pixel limit.",
     "ocr_render_failed": "PDFium could not render the page for OCR.",
+    "docling_coverage_unverified": "The supplied Docling document has no verified conversion coverage.",
+    "docling_source_unverified": "The Docling conversion did not include a source SHA-256.",
+    "docling_page_attribution_unavailable": "Some Docling items could not be assigned to one physical page.",
+    "docling_conversion_incomplete": "Docling reported an incomplete conversion.",
+    "docling_layout_unverified": "The supplied result does not establish layout analysis.",
+    "docling_tables_unverified": "The supplied result does not establish table analysis.",
+    "docling_table_structure_incomplete": "One or more tables have unavailable structure.",
+    "docling_pages_unresolved": "One or more Docling pages have unresolved text.",
 }
 _IMAGE_SIGNATURES = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -377,6 +386,7 @@ def normalize_result(
         for ref in refs
     ] if pagewise else None
     metadata = _normalized_preprocessing(result, text, refs, preprocessing)
+    layout = normalize_layout(result.layout_artifacts, refs, text, structured=bool({"layout", "tables"} & set(requested)))
     status = result.status
     if image_options is None:
         if result.images is not None:
@@ -394,7 +404,7 @@ def normalize_result(
             status = "partial_failure"
     return DocumentResult(
         source_sha256, source_type, status, text, refs, attempts, warnings, errors, requested, used, pages,
-        preprocessing=metadata, images=result.images, layout_artifacts=list(result.layout_artifacts),
+        preprocessing=metadata, images=result.images, layout_artifacts=layout,
     )
 
 

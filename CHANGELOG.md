@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev6
+
+- Add an optional CPU Docling provider for PDF layout and table structure.
+- Normalize supplied Docling results without reopening or converting the PDF.
+
 ## 1.0.0.dev5
 
 - Reject malformed embedded JPEG streams before returning original image bytes.

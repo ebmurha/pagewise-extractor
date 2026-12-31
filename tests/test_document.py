@@ -36,7 +36,7 @@ ENTRYPOINT_MODULE = "pagewise_example_provider"
 
 
 def synthetic_pdf(*pages, raster=None, hidden_text_pages=(), prefix=b"", jpeg=False, repeated=False,
-                  rotations=None, masked=False, form=False):
+                  rotations=None, masked=False, form=False, page_commands=None):
     """Create a small WinAnsi PDF with optional image-only or image-backed pages."""
     width, height, pixels = raster or (2, 2, b"\x15\x99\x99\x15")
     compressed = pixels if jpeg else zlib.compress(pixels)
@@ -61,6 +61,8 @@ def synthetic_pdf(*pages, raster=None, hidden_text_pages=(), prefix=b"", jpeg=Fa
         if text:
             rendering = b"3 Tr " if page_number in hidden_text_pages else b""
             data += b"BT " + rendering + b"/F1 12 Tf 40 40 Td (" + text.encode("cp1252") + b") Tj ET\n"
+        if page_commands:
+            data += page_commands.get(page_number, b"")
         objects.extend([
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 700] "
             b"/Resources << /Font << /F1 3 0 R >> /XObject << /Im0 %d 0 R >> >> "

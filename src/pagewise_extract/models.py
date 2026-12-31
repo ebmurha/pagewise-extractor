@@ -229,6 +229,8 @@ class DocumentResult:
             del data["preprocessing"]
         if self.images is not None:
             data["images"] = self.images.to_dict(inline=inline_images, files=image_files)
+        if "layout" in self.requested_capabilities or "tables" in self.requested_capabilities:
+            data["layout_artifacts"] = [artifact.to_dict() for artifact in self.layout_artifacts]
         return data
 
 

@@ -20,7 +20,7 @@ from .exceptions import (
     InvalidInputError,
     UnsupportedCapabilityError,
 )
-from .providers.registry import provider_inventory
+from .providers.registry import provider_inventory, resolve_provider
 
 
 class _UsageError(Exception):
@@ -39,6 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
     extraction.add_argument("path", type=Path)
     extraction.add_argument("--profile", type=Path, help="Read explicit defaults from a JSON options file")
     extraction.add_argument("--provider", default=argparse.SUPPRESS, help="Provider ID")
+    extraction.add_argument("--capability", dest="capabilities", action="append", default=argparse.SUPPRESS,
+                            help="Requested capability; repeat to request several")
     extraction.add_argument("--source-type", default=argparse.SUPPRESS, help="Input MIME type")
     extraction.add_argument("--ocr", choices=("never", "auto", "always"), default=argparse.SUPPRESS)
     _model_arguments(extraction)
@@ -62,6 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
     _export_arguments(images)
     doctor = commands.add_parser("doctor", help="Show native and local OCR readiness", allow_abbrev=False)
     doctor.add_argument("--profile", type=Path)
+    doctor.add_argument("--provider", default=argparse.SUPPRESS)
+    doctor.add_argument("--capability", dest="capabilities", action="append", default=argparse.SUPPRESS)
     _model_arguments(doctor)
     models = commands.add_parser("models", help="Manage prepared OCR models", allow_abbrev=False)
     model_commands = models.add_subparsers(dest="model_command", required=True)
@@ -119,7 +123,7 @@ def _options(args: argparse.Namespace) -> ExtractOptions:
         except (OSError, ValueError, RecursionError):
             raise ConfigurationError("The selected profile must be a readable JSON options file.") from None
     option_names = (
-        "provider", "source_type", "ocr", "pagewise", "ocr_provider", "ocr_model", "language",
+        "provider", "capabilities", "source_type", "ocr", "pagewise", "ocr_provider", "ocr_model", "language",
         "model_cache", "render_dpi", "max_image_pixels", "ocr_timeout", "min_ocr_confidence",
     )
     overrides = {name: getattr(args, name) for name in option_names if hasattr(args, name)}
@@ -186,6 +190,10 @@ def _doctor(options: ExtractOptions) -> int:
     inventory = provider_inventory()
     for name, status in inventory.items():
         print(f"{name}: {status}")
+    if options.provider == "docling":
+        resolve_provider(options, None)
+        print("docling: CPU runtime and selected local model files are ready")
+        return 0
     try:
         rapidocr, runtime = runtime_versions()
     except DependencyMissingError as exc:

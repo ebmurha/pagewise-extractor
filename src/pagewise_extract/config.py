@@ -172,6 +172,8 @@ class ExtractOptions:
             raise ConfigurationError("Specify a valid provider ID.")
         if self.ocr not in ("never", "auto", "always"):
             raise ConfigurationError("OCR policy must be never, auto, or always.")
+        if self.provider == "docling" and self.ocr != "never":
+            raise UnsupportedCapabilityError("The built-in Docling route requires OCR to be disabled.")
         if self.preprocessing is not None:
             if not isinstance(self.preprocessing, PreprocessOptions):
                 raise ConfigurationError("preprocessing must be PreprocessOptions.")
