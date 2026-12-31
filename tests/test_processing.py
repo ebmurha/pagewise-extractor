@@ -193,17 +193,54 @@ class DurableProcessingTests(unittest.TestCase):
         self.assertFalse(list(self.output.rglob("progress.json")))
 
     def test_cli_returns_one_json_envelope_and_nonzero_on_conflict(self):
-        args = [sys.executable, "-B", "-m", "pagewise_extract.cli", "process", str(self.pdf),
-                "--output-root", str(self.output), "--text-provider", "pdfium", "--no-visual-tables",
-                "--ocr-provider", "none", "--no-fallback", "--format", "json"]
-        result = subprocess.run(args, capture_output=True, encoding="utf-8",
-                                env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        result = self._cli()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["status"], "ok")
         self.assertIn("page 1/2", result.stderr)
-        result = subprocess.run(args + ["--no-resume"], capture_output=True, encoding="utf-8")
+        result = self._cli("--no-resume")
         self.assertEqual(result.returncode, 4)
         self.assertEqual(json.loads(result.stdout)["errors"][0]["code"], "progress_failed")
+
+    def _cli(self, *flags):
+        args = [sys.executable, "-B", "-m", "pagewise_extract.cli", "process", str(self.pdf),
+                "--output-root", str(self.output), "--text-provider", "pdfium", "--no-visual-tables",
+                "--ocr-provider", "none", "--no-fallback", "--format", "json", *flags]
+        return subprocess.run(args, capture_output=True, encoding="utf-8",
+                              env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+
+    def test_disabled_fallback_rejects_credentials_before_output(self):
+        secret = "synthetic-credential-marker"
+        endpoint = f"http://dummy:{secret}@localhost:11434"
+        with self.assertRaises(ConfigurationError) as error:
+            process_pdf(self.pdf, self.output, config=replace(NATIVE, ollama_endpoint=endpoint))
+        self.assertNotIn(secret, str(error.exception))
+        result = self._cli("--ollama-endpoint", endpoint)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stdout)["errors"][0]["code"], "invalid_configuration")
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        self.assertFalse(self.output.exists())
+
+        safe = replace(NATIVE, ollama_endpoint="localhost:11434")
+        result = process_pdf(self.pdf, self.output, config=safe)
+        self.assertEqual(result.to_dict()["config_used"], safe.to_dict())
+        saved = json.loads(result.progress_path.read_bytes())
+        self.assertEqual((saved["config_used"], saved["config_hash"]), (safe.to_dict(), safe.hash()))
+
+    def test_invalid_checkpoint_layout_is_a_progress_error_and_keeps_output(self):
+        result = process_pdf(self.pdf, self.output, config=replace(NATIVE, fallback_provider="ollama"))
+        manifest = json.loads(result.progress_path.read_bytes())
+        manifest["pages"]["1"]["layout_artifacts"] = [{"kind": "caption", "page_number": 3}]
+        result.progress_path.write_text(json.dumps(manifest), encoding="utf-8")
+        files = [result.progress_path, *(page.output_file for page in result.pages)]
+        before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files}
+
+        with self.assertRaises(ProgressError):
+            process_pdf(self.pdf, self.output, config=result.config_used)
+        cli = self._cli()
+        self.assertEqual(cli.returncode, 4)
+        self.assertEqual(json.loads(cli.stdout)["errors"][0]["code"], "progress_failed")
+        self.assertFalse((result.output_dir / ".pagewise-extractor.lock").exists())
+        self.assertEqual({path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files}, before)
 
 
 @unittest.skipUnless(OCR_CACHE, "requires explicitly prepared models")

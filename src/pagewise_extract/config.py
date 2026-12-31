@@ -333,13 +333,19 @@ class ExtractionConfig:
             raise ConfigurationError("marker_render_dpi must be within 72 to 600.")
         if type(self.render_dpi) is not int or not 72 <= self.render_dpi <= 600:
             raise ConfigurationError("render_dpi must be within 72 to 600.")
-        if (self.fallback_enabled or self.force_fallback) and self.ollama_endpoint:
+        if self.ollama_endpoint is not None:
             from urllib.parse import urlsplit
 
             try:
-                endpoint = urlsplit(self.ollama_endpoint if "://" in self.ollama_endpoint
-                                    else "http://" + self.ollama_endpoint)
-                if endpoint.username is not None or endpoint.password is not None or endpoint.query or endpoint.fragment:
+                value = self.ollama_endpoint
+                if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 or c == "\\" for c in value):
+                    raise ValueError
+                # The endpoint is serialized with the config even if fallback is disabled.
+                endpoint = urlsplit(value if "://" in value else "//" + value)
+                if ((value and not endpoint.hostname) or endpoint.username is not None
+                        or endpoint.password is not None or endpoint.query or endpoint.fragment):
                     raise ValueError
             except (TypeError, ValueError):
-                raise ConfigurationError("Use an Ollama endpoint without credentials or query parameters.") from None
+                raise ConfigurationError(
+                    "Use an Ollama endpoint without credentials, query parameters, or fragments."
+                ) from None

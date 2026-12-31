@@ -130,7 +130,7 @@ Pagewise stores physical page files such as `page_0001.md` and `progress.json` u
 
 With the `ocr` extra and prepared models, select `ocr_provider="rapidocr"` or `--ocr-provider rapidocr`. `force_ocr` selects OCR for every page. Set `detect_two_up=False` or `--no-two-up-detection` to disable automatic region preparation. A scan without usable text is held. A verified blank page has zero characters and an explicit blank marker.
 
-The compatibility configuration also recognizes the PyMuPDF, Marker and Ollama selections. This development wheel reports Marker and Ollama execution as unavailable. Fallback defaults to off and requires `fallback_enabled=True` or an explicit forced fallback selection. Use `validate_environment(config)` or `process --validate-environment` with the selected provider flags to check dependencies. The original distribution keeps its separate import and command.
+The compatibility configuration also recognizes the PyMuPDF, Marker and Ollama selections. This development wheel reports Marker and Ollama execution as unavailable. Fallback defaults to off and requires `fallback_enabled=True` or an explicit forced fallback selection. Ollama endpoint values must be free of credentials, query parameters, and fragments even when fallback is disabled. Use `validate_environment(config)` or `process --validate-environment` with the selected provider flags to check dependencies. The original distribution keeps its separate import and command.
 
 ## Providers
 

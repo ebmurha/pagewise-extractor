@@ -20,6 +20,7 @@ from .document import _read_source, compute_sha256
 from .environment import validate_environment
 from .exceptions import (
     ConfigurationError, ConcurrencyError, DependencyMissingError, InvalidInputError, PageExtractionError, ProgressError,
+    ProviderError,
 )
 from .layout import normalize_layout
 from .markdown import _failure_body, _inert_source_markup, _page_body, page_filename
@@ -393,7 +394,7 @@ def _verify_complete(progress, root, total, explicit_id):
             raise ValueError
         pages = [_restore_page(n, records[str(n)], root, started) for n in range(1, total + 1)]
         return started, completed, pages
-    except (KeyError, TypeError, ValueError, OverflowError, OSError, ConfigurationError):
+    except (KeyError, TypeError, ValueError, OverflowError, OSError, ConfigurationError, ProviderError):
         raise ProgressError("Existing processing output is incomplete or invalid. Use a separate run.") from None
 
 

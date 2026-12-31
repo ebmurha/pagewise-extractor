@@ -1,6 +1,6 @@
 """Document extraction and provider interfaces."""
 
-__version__ = "1.0.0.dev8"
+__version__ = "1.0.0.dev9"
 EXTRACTOR_VERSION = __version__
 
 from .config import ExtractOptions, ExtractionConfig, ImageOptions, PreprocessOptions

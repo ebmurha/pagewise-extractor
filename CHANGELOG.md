@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev9
+
+- Reject endpoint credentials before writing processing output, including when fallback is disabled.
+- Report invalid stored layout as a progress error.
+
 ## 1.0.0.dev8
 
 - Expose compatible PDF processing APIs and the `pagewise-extract process` command.
