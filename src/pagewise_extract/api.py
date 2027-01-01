@@ -30,7 +30,7 @@ from .progress import (
     atomic_write_file, atomic_write_json, build_baseline_progress, load_progress, page_progress_record,
     progress_matches, utc_now, verify_artifact,
 )
-from .providers.marker_ocr import MarkerOCRExtractor, marker_profile
+from .providers.marker_ocr import MarkerOCRExtractor, marker_profile, read_marker_profile
 from .providers.subprocesses import CommandFailure
 from .providers.ollama_vision import OllamaVisionExtractor
 from .providers.pdfium import PDFiumProvider, _PDFIUM_LOCK, check_pdfium, iter_physical_pages, open_pdf
@@ -69,6 +69,8 @@ def process_pdf(
         raise ConfigurationError("config must be an ExtractionConfig.")
     config = replace(config)
     config.validate()
+    if config.marker_profile_path is not None:
+        config._marker_profile_bytes = read_marker_profile(config.marker_profile_path)
     explicit_run_id = _validated_run_id(run_id) if run_id is not None else None
     try:
         source = Path(input_pdf).expanduser().resolve()
@@ -351,7 +353,7 @@ def _run_provider(provider, source, number, total, config, attempts, accepted):
         attempts.append(ProviderAttempt(
             provider.name, "failed", duration_seconds=round(time.perf_counter() - start, 3),
             error=f"{provider.name} failed for page {number}.",
-            version=marker_profile().version if command_failure else None,
+            version=marker_profile(config).version if command_failure else None,
             reasons=[exc.reason if command_failure else "provider_execution_failed"],
         ))
         return None
@@ -371,7 +373,7 @@ def _run_provider(provider, source, number, total, config, attempts, accepted):
     version = None
     if provider.name == "marker" and isinstance(result.metadata, dict):
         actual_version = result.metadata.get("provider_version")
-        if actual_version == marker_profile().version:
+        if actual_version == marker_profile(config).version:
             version = actual_version
     attempts.append(ProviderAttempt(
         provider.name, "ok" if ok else "low_quality", version=version,

@@ -25,6 +25,7 @@ def add_processing_arguments(parser):
     parser.add_argument("--ollama-endpoint", default=None, help="Optional Ollama endpoint/host")
     parser.add_argument("--marker-model-cache-dir", type=Path, help="Existing Marker model cache directory")
     parser.add_argument("--marker-executable", type=Path, help="Absolute path to an existing marker_single executable")
+    parser.add_argument("--marker-profile", type=Path, help="Absolute path to a trusted Marker compatibility profile")
     parser.add_argument("--marker-timeout-seconds", type=int, default=300, help="Marker subprocess deadline per page")
     parser.add_argument("--marker-accept-terms", action="store_true", help="Record acceptance of Marker model terms")
     parser.add_argument("--force-ocr", action="store_true", help="Skip embedded text extraction and use OCR")
@@ -76,6 +77,7 @@ def processing_config(args) -> ExtractionConfig:
         marker_timeout_seconds=args.marker_timeout_seconds,
         marker_accept_terms=args.marker_accept_terms,
         marker_executable=args.marker_executable,
+        marker_profile_path=args.marker_profile,
         ollama_model=args.ollama_model,
         ollama_endpoint=args.ollama_endpoint,
         render_dpi=args.render_dpi,

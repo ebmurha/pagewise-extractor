@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pagewise-extract"
-version = "1.0.0.dev16"
+version = "1.0.0.dev17"
 description = "Document text extraction with native PDF support and pluggable providers."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -27,7 +27,7 @@ classifiers = [
   "Topic :: Text Processing",
   "Topic :: Utilities",
 ]
-dependencies = ["pypdfium2==5.13.0"]
+dependencies = ["pypdfium2==5.16.1"]
 
 [project.optional-dependencies]
 docling = [
@@ -59,4 +59,4 @@ Changelog = "https://github.com/ebmurha/pagewise-extractor/blob/main/CHANGELOG.m
 where = ["src"]
 
 [tool.setuptools.package-data]
-"pagewise_extract.providers" = ["marker_profile.json"]
+"pagewise_extract.providers" = ["marker_profile.json", "marker_profile_indra.json"]

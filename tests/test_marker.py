@@ -1,5 +1,6 @@
 """Controlled local checks for portable process cleanup and Marker routing."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -13,7 +14,7 @@ from importlib.resources import files
 from pathlib import Path
 from unittest.mock import patch
 
-from pagewise_extract import ExtractionConfig, process_pdf, validate_environment
+from pagewise_extract import ExtractionConfig, ProgressError, process_pdf, validate_environment
 from pagewise_extract.markdown import page_filename
 from pagewise_extract.preprocessing import prepare_page_for_ocr
 from pagewise_extract.providers import subprocesses
@@ -134,8 +135,8 @@ class MarkerTests(unittest.TestCase):
                 _logical_page_headings(text, pages)
             self.assertEqual(caught.exception.reason, "invalid_output")
 
-    def existing_runtime(self, root):
-        profile = marker_profile()
+    def existing_runtime(self, root, profile=None):
+        profile = profile or marker_profile()
         installation = root / "installation"
         binary = installation / ("Scripts/marker_single.exe" if os.name == "nt" else "bin/marker_single")
         packages = installation / ("Lib/site-packages" if os.name == "nt" else "lib/python3.12/site-packages")
@@ -189,15 +190,13 @@ class MarkerTests(unittest.TestCase):
             data = json.loads(resource.read_text(encoding="utf-8"))
             data["packages"]["marker-pdf"] = "9.99.1"
             data["cache_revisions"][0] = "layout/new-revision"
-            (root / resource.name).write_text(json.dumps(data), encoding="utf-8")
-            with patch(f"{ADAPTER}.files", return_value=root):
-                marker_profile.cache_clear()
-                try:
-                    updated = self.existing_runtime(root / "updated")
-                    self.assertFalse(validate_environment(original).providers["marker"].available)
-                    self.assertTrue(validate_environment(updated).providers["marker"].available)
-                finally:
-                    marker_profile.cache_clear()
+            path = root / resource.name
+            path.write_text(json.dumps(data), encoding="utf-8")
+            original = replace(original, marker_profile_path=path)
+            updated = self.existing_runtime(root / "updated", marker_profile(original))
+            updated = replace(updated, marker_profile_path=path)
+            self.assertFalse(validate_environment(original).providers["marker"].available)
+            self.assertTrue(validate_environment(updated).providers["marker"].available)
 
     def test_raster_pdf_is_lossless_with_rotated_crop(self):
         try:
@@ -248,6 +247,10 @@ class MarkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = self.existing_runtime(root)
+            profile_path = root / "selected-profile.json"
+            profile_bytes = files("pagewise_extract.providers").joinpath("marker_profile.json").read_bytes()
+            profile_path.write_bytes(profile_bytes)
+            config = replace(config, marker_profile_path=profile_path)
             pdf = root / "source.pdf"
             pdf.write_bytes(synthetic_pdf(*[(NOTICE, False)] * 3))
             work = []
@@ -274,6 +277,8 @@ class MarkerTests(unittest.TestCase):
                 successful = {path: path.stat().st_mtime_ns for path in pages if "Accepted" in path.read_text("utf-8")}
                 self.assertEqual(len(successful), 2)
                 progress = first.progress_path.read_text("utf-8")
+                self.assertEqual(json.loads(progress)["config_used"]["marker_profile_sha256"],
+                                 hashlib.sha256(profile_bytes).hexdigest())
                 self.assertNotIn("private console transcript", progress)
                 self.assertIn("invalid_output", progress)
                 self.assertNotIn(PAGE_BREAK, pages[1].read_text("utf-8"))
@@ -285,4 +290,7 @@ class MarkerTests(unittest.TestCase):
                 self.assertTrue(all(not path.exists() for path in work))
                 self.assertTrue(all("![image](https://" not in path.read_text("utf-8") for path in pages))
                 self.assertTrue(json.loads(second.progress_path.read_bytes())["completed_at"])
+                profile_path.write_bytes(profile_bytes + b"\n")
+                with self.assertRaises(ProgressError):
+                    process_pdf(pdf, root / "out", config=config)
                 native.assert_not_called()

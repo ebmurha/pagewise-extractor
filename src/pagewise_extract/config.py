@@ -260,6 +260,8 @@ class ExtractionConfig:
     marker_timeout_seconds: int = 300
     marker_accept_terms: bool = False
     marker_executable: Path | None = None
+    marker_profile_path: Path | None = None
+    _marker_profile_bytes: bytes | None = field(default=None, init=False, repr=False, compare=False)
 
     @classmethod
     def from_env(cls) -> "ExtractionConfig":
@@ -273,7 +275,11 @@ class ExtractionConfig:
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
-        for name in ("language", "ocr_model", "model_cache", "min_ocr_confidence", "marker_executable"):
+        profile = data.pop("_marker_profile_bytes")
+        if profile is not None:
+            data["marker_profile_sha256"] = hashlib.sha256(profile).hexdigest()
+        for name in ("language", "ocr_model", "model_cache", "min_ocr_confidence", "marker_executable",
+                     "marker_profile_path"):
             if data[name] is None:
                 del data[name]
         if self.marker_timeout_seconds == 300:
@@ -335,6 +341,11 @@ class ExtractionConfig:
             not isinstance(self.marker_executable, (str, Path)) or not Path(self.marker_executable).is_absolute()
         ):
             raise ConfigurationError("marker_executable must be an absolute path.")
+        if self.marker_profile_path is not None and (
+            not isinstance(self.marker_profile_path, (str, Path)) or not Path(self.marker_profile_path).is_absolute()
+            or self.ocr_provider != "marker" or self.force_fallback
+        ):
+            raise ConfigurationError("An absolute marker_profile_path requires the Marker OCR route.")
         if self.text_provider == "pdfium" and self.ocr_provider == "marker":
             if (not self.force_ocr or self.fallback_enabled or self.force_fallback or self.prefer_visual_tables
                     or self.fallback_provider is not None):

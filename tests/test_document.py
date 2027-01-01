@@ -335,7 +335,7 @@ class InstalledWheelTests(unittest.TestCase):
         self.assertEqual([ep.name for ep in distribution.entry_points if ep.group == "console_scripts"],
                          ["pagewise-extract"])
         self.assertEqual([requirement for requirement in distribution.requires if "extra ==" not in requirement],
-                         ["pypdfium2==5.13.0"])
+                         ["pypdfium2==5.16.1"])
         self.assertNotIn(ENTRYPOINT_MODULE, sys.modules)
         self.assertEqual(extract(synthetic_pdf(("Avis reçu", False))).text, "Avis reçu")
         self.assertNotIn(ENTRYPOINT_MODULE, sys.modules)

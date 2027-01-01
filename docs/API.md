@@ -140,6 +140,8 @@ The forced Marker configuration selects `text_provider="pdfium"`, `ocr_provider=
 
 Select a trusted existing installation with the absolute `marker_executable` path, `marker_model_cache_dir` and `marker_accept_terms=True`. The CLI accepts `--marker-executable` for the executable path. Use `validate_environment(config)` or `process --validate-environment` with the selected flags to inspect provider availability. See the [existing runtime and cache requirements](PACKAGING.md#reuse-an-existing-marker-installation). The original distribution keeps its separate import and command.
 
+Set `marker_profile_path` or pass `--marker-profile` to use a trusted local compatibility profile for a different Marker runtime. Changing that file changes the processing run's identity.
+
 ## Providers
 
 Select the optional Docling provider for native PDF layout and tables. Install the CPU dependencies and prepare the local model files described in the [packaging guide](PACKAGING.md). Use an extraction profile such as:

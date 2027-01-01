@@ -1,6 +1,6 @@
 # Packaging
 
-The development distribution is `pagewise-extract` at `1.0.0.dev16`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
+The development distribution is `pagewise-extract` at `1.0.0.dev17`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
 
 Build a local wheel from the repository root.
 
@@ -12,11 +12,11 @@ python -m build --wheel
 In an isolated environment outside the checkout, install the wheel and check the command. Replace the example wheel path with your local artifact path.
 
 ```sh
-python -m pip install path/to/pagewise_extract-1.0.0.dev16-py3-none-any.whl
+python -m pip install path/to/pagewise_extract-1.0.0.dev17-py3-none-any.whl
 pagewise-extract doctor
 ```
 
-Install `"path/to/pagewise_extract-1.0.0.dev16-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
+Install `"path/to/pagewise_extract-1.0.0.dev17-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
 
 Install the `preprocessing` extra for raster preparation with Pillow and NumPy. Install both extras as `[ocr,preprocessing]` to combine raster preparation with Pagewise OCR.
 
@@ -24,7 +24,7 @@ Install the `images` extra for PNG output from PDF image decoding, page renders,
 
 ### Docling CPU layout
 
-Install the optional `docling` extra with CPU PyTorch wheels. For example, use `uv pip install --torch-backend cpu "path/to/pagewise_extract-1.0.0.dev16-py3-none-any.whl[docling]"` in a dedicated environment.
+Install the optional `docling` extra with CPU PyTorch wheels. For example, use `uv pip install --torch-backend cpu "path/to/pagewise_extract-1.0.0.dev17-py3-none-any.whl[docling]"` in a dedicated environment.
 
 Prepare these files in a local directory and pass that directory as `provider_config.artifacts_path`. Pagewise verifies the files against the listed revisions before conversion.
 
@@ -46,8 +46,10 @@ pagewise-extract process scanned.pdf --text-provider pdfium --ocr-provider marke
 
 On Windows, use the absolute path to `marker_single.exe`. Use `--validate-environment` with the same options to check package metadata and cache files without starting Marker. Use the acknowledgment flag only if your use of the existing model files complies with their accompanying terms. The adapter disables the selected runtime's model and font download endpoints. Pagewise installs no Marker dependencies or model files.
 
-### Update the supported Marker runtime
+### Select or upgrade the Marker runtime
 
-The wheel bundles one [Marker compatibility profile](../src/pagewise_extract/providers/marker_profile.json). It records the supported package versions, CLI arguments, child environment settings, and cache and font requirements. The adapter owns the executable boundary, PDFium input, Markdown and page separator validation, and resume behavior.
+The [default compatibility profile](../src/pagewise_extract/providers/marker_profile.json) keeps the existing Marker 1.10.2 setup. For Marker 2.2.1 fast mode, start from the [Indra profile](../src/pagewise_extract/providers/marker_profile_indra.json). It selects Indra 1.3.1, Surya 0.24.1, and the runtime's own PDFium 5.10.1. Use the prepared model files from the selected [Indra snapshot and terms](https://huggingface.co/datalab-to/indra-ocr/tree/a04fa100e778192aa54d040a983983c6d3ee4ce5) and the existing GoNoto render font. Supply the absolute path to the profile with `--marker-profile`, or set `ExtractionConfig.marker_profile_path`.
 
-For a compatible Marker upgrade, update the profile and build a new Pagewise wheel. Check the package versions and prepared cache using `--validate-environment`, then run a one-page offline handoff with the intended runtime and confirm the saved Markdown. Update the CLI or cache settings in the profile if they change and still fit the supported conventions. A new output format or cache validation mechanism requires a small change at the adapter boundary. Keep the profile bundled with the wheel so the Pagewise version identifies the combination used for resumable runs. Start a separate run when changing Pagewise wheel versions.
+To upgrade independently, copy either JSON profile and edit the package versions to match your Marker environment. Adjust the CLI flags, child environment settings, and cache requirements where upstream has changed them. `cache_revisions` lists relative folders with a Surya manifest. `cache_files` maps relative paths to expected file sizes for a prepared snapshot. Use profiles and installations you trust. Run `--validate-environment`, then check one scanned page offline through the installed Pagewise command and confirm the resulting Markdown.
+
+Pagewise records the selected profile's SHA-256 in progress. Start a separate run after changing the profile so a resumed run uses the same runtime contract for every page. A Marker release that changes the expected Markdown format or cache validation mechanism may need an adapter update.

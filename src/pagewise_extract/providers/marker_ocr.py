@@ -13,7 +13,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from ..config import ExtractionConfig
-from ..exceptions import ProgressError, ProviderError
+from ..exceptions import ConfigurationError, ProgressError, ProviderError
 from ..models import ProviderCapability, ProviderResult
 from ..preprocessing import prepare_page_for_ocr
 from ..progress import read_output
@@ -23,6 +23,13 @@ from .subprocesses import CommandFailure, run_bounded
 PAGE_BREAK = "PAGEWISE_LOGICAL_PAGE_BREAK"
 _PIPE_LIMIT = 256 * 1024
 _MARKDOWN_LIMIT = 8 * 1024 * 1024
+_PROFILE_LIMIT = 32 * 1024
+_MARKER_ENVIRONMENT = frozenset((
+    "MODEL_CACHE_DIR", "INDRA_OCR_MODEL_DIR", "FONT_PATH", "FONT_DIR",
+    "S3_BASE_URL", "ARTIFACT_URL", "RECOGNITION_FONT_DL_BASE", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE",
+    "TORCHINDUCTOR_CACHE_DIR", "TORCH_DEVICE", "DETECTOR_BATCH_SIZE", "LAYOUT_BATCH_SIZE",
+    "RECOGNITION_BATCH_SIZE", "TABLE_REC_BATCH_SIZE", "OCR_ERROR_BATCH_SIZE",
+))
 
 
 @dataclass(frozen=True)
@@ -33,19 +40,68 @@ class MarkerProfile:
     cache_revisions: tuple[str, ...]
     installation_font: str
     cache_font: str
+    cache_files: dict[str, int]
 
     @property
     def version(self) -> str:
         return self.packages["marker-pdf"]
 
 
+def read_marker_profile(path) -> bytes:
+    try:
+        return read_output(Path(path), _PROFILE_LIMIT)
+    except ProgressError:
+        raise ConfigurationError("The Marker profile must be a readable local JSON file.") from None
+
+
+def _relative_asset(value):
+    return (isinstance(value, str) and bool(value) and
+            all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", part) for part in value.split("/")))
+
+
+@lru_cache(maxsize=4)
+def _parse_profile(payload: bytes) -> MarkerProfile:
+    try:
+        data = json.loads(payload)
+        for key in ("arguments", "cache_revisions"):
+            if not isinstance(data[key], list):
+                raise ValueError
+            data[key] = tuple(data[key])
+        data.setdefault("cache_files", {})
+        profile = MarkerProfile(**data)
+        if (not isinstance(profile.packages, dict) or "marker-pdf" not in profile.packages
+                or not all(re.fullmatch(r"[a-z0-9-]+", key) and re.fullmatch(r"[A-Za-z0-9_.+!-]{1,80}", value)
+                           for key, value in profile.packages.items())
+                or not profile.cache_revisions and not profile.cache_files
+                or not all(_relative_asset(path) for path in (
+                    *profile.cache_revisions, *profile.cache_files, profile.cache_font, profile.installation_font,
+                ))
+                or not isinstance(profile.cache_files, dict)
+                or not all(type(size) is int and size > 0 for size in profile.cache_files.values())
+                or not isinstance(profile.environment, dict)
+                or not profile.environment.keys() <= _MARKER_ENVIRONMENT
+                or not {"{prepared_pdf}", "{output_dir}", "{page_separator}"} <= set(profile.arguments)
+                or any(arg.split("=", 1)[0] in ("--use_llm", "--config_json", "--llm_service")
+                       for arg in profile.arguments)):
+            raise ValueError
+        for arg in profile.arguments:
+            arg.format(prepared_pdf="", output_dir="", page_separator="")
+        for value in profile.environment.values():
+            value.format(cache="", font="", font_dir="", temporary="")
+        return profile
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        raise ProviderError("The selected Marker compatibility profile is invalid.") from None
+
+
 @lru_cache(maxsize=1)
-def marker_profile() -> MarkerProfile:
-    resource = files(__package__).joinpath("marker_profile.json")
-    data = json.loads(resource.read_text(encoding="utf-8"))
-    data["arguments"] = tuple(data["arguments"])
-    data["cache_revisions"] = tuple(data["cache_revisions"])
-    return MarkerProfile(**data)
+def _bundled_profile() -> MarkerProfile:
+    return _parse_profile(files(__package__).joinpath("marker_profile.json").read_bytes())
+
+
+def marker_profile(config: ExtractionConfig | None = None) -> MarkerProfile:
+    if config is None or config.marker_profile_path is None:
+        return _bundled_profile()
+    return _parse_profile(config._marker_profile_bytes or read_marker_profile(config.marker_profile_path))
 
 
 @dataclass(frozen=True)
@@ -71,7 +127,7 @@ def _runtime(config: ExtractionConfig) -> MarkerRuntime:
         raise ProviderError("Marker model terms require explicit acknowledgment.")
     if config.marker_model_cache_dir is None:
         raise ProviderError("Specify the prepared Marker model cache directory.")
-    profile = marker_profile()
+    profile = marker_profile(config)
     try:
         executable = Path(config.marker_executable).absolute()
         installation = executable.parent.parent
@@ -113,6 +169,10 @@ def _runtime(config: ExtractionConfig) -> MarkerRuntime:
                 if (not file.resolve(strict=True).is_relative_to(directory)
                         or not file.is_file() or not file.stat().st_size):
                     raise OSError
+        for name, size in profile.cache_files.items():
+            file = cache / name
+            if not file.resolve(strict=True).is_relative_to(cache) or not file.is_file() or file.stat().st_size != size:
+                raise OSError
         font = packages[0] / profile.installation_font
         cached_font = cache / profile.cache_font
         if cached_font.is_file():
@@ -124,7 +184,7 @@ def _runtime(config: ExtractionConfig) -> MarkerRuntime:
     return MarkerRuntime(executable, cache, font, python)
 
 
-def _child_env(runtime: MarkerRuntime, temporary: Path) -> dict[str, str]:
+def _child_env(runtime: MarkerRuntime, temporary: Path, profile: MarkerProfile) -> dict[str, str]:
     env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
     system_path = (str(Path(env["SYSTEMROOT"]) / "System32") if "SYSTEMROOT" in env else os.defpath)
     env["PATH"] = os.pathsep.join((str(runtime.executable.parent), system_path))
@@ -134,8 +194,11 @@ def _child_env(runtime: MarkerRuntime, temporary: Path) -> dict[str, str]:
     env["PYTHONNOUSERSITE"] = "1"
     env.update({
         key: value.format(cache=runtime.cache, font=runtime.font, font_dir=runtime.font.parent, temporary=temporary)
-        for key, value in marker_profile().environment.items()
+        for key, value in profile.environment.items()
     })
+    # Backstop the runtime's cache-only settings for HTTP clients that use
+    # the process proxy. Inference should only address local prepared assets.
+    env.update(HTTP_PROXY="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9", NO_PROXY="")
     return env
 
 
@@ -145,7 +208,7 @@ class MarkerOCRExtractor(PageExtractor):
     def validate(self, config: ExtractionConfig) -> ProviderCapability:
         try:
             _runtime(config)
-        except ProviderError as exc:
+        except (ConfigurationError, ProviderError) as exc:
             return ProviderCapability(
                 self.name, False, fatal=[str(exc)] if config.force_ocr else [],
                 degraded=[] if config.force_ocr else [str(exc)],
@@ -156,7 +219,7 @@ class MarkerOCRExtractor(PageExtractor):
         self, pdf_path: Path | bytes, page_number: int, total_pages: int, config: ExtractionConfig,
     ) -> ProviderResult:
         runtime = _runtime(config)
-        profile = marker_profile()
+        profile = marker_profile(config)
         with tempfile.TemporaryDirectory(prefix="pagewise_marker_") as directory:
             temporary = Path(directory).resolve()
             prepared = prepare_page_for_ocr(
@@ -170,7 +233,7 @@ class MarkerOCRExtractor(PageExtractor):
             run_bounded(
                 (*runtime.command(), *arguments), b"",
                 timeout=config.marker_timeout_seconds, stdout_limit=_PIPE_LIMIT, stderr_limit=_PIPE_LIMIT,
-                cwd=temporary, env=_child_env(runtime, temporary), isolate=True,
+                cwd=temporary, env=_child_env(runtime, temporary, profile), isolate=True,
             )
             name = prepared.pdf_path.stem
             try:

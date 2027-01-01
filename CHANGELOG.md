@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev17
+
+- Support local Marker profile overrides and provide a Marker 2.2.1 fast-mode profile.
+- Update the Pagewise PDFium binding to 5.16.1.
+
 ## 1.0.0.dev16
 
 - Run the Marker OCR worker directly on Windows and isolate its Torch cache.

@@ -233,11 +233,14 @@ class ImageCollector:
                 self._add(number, key, "embedded_original", "image/jpeg", size, data, limitations=_APPEARANCE)
         elif self.options.decode_embedded and set(filters) <= {"FlateDecode", "ASCIIHexDecode",
                 "ASCII85Decode", "RunLengthDecode", "DCTDecode", "LZWDecode", "CCITTFaxDecode"}:
-            with closing(obj.get_bitmap(render=False)) as bitmap, bitmap.to_pil() as image:
-                if image.size != size:
-                    self.issue("image_unsupported")
-                else:
-                    self._png(number, key, "embedded_decoded", image, limitations=_APPEARANCE)
+            with closing(obj.get_bitmap(render=False)) as bitmap:
+                # The PIL view is closed before the foreign bitmap buffer.
+                bitmap.warn_on_close = False
+                with bitmap.to_pil() as image:
+                    if image.size != size:
+                        self.issue("image_unsupported")
+                    else:
+                        self._png(number, key, "embedded_decoded", image, limitations=_APPEARANCE)
         else:
             self.issue("image_unsupported")
 
@@ -312,6 +315,7 @@ def _decodes_as(obj, size) -> bool:
 
     try:
         with closing(obj.get_bitmap(render=False)) as bitmap:
+            bitmap.warn_on_close = False
             return (bitmap.width, bitmap.height) == size
     except PdfiumError:
         return False
