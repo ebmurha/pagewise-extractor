@@ -3,6 +3,7 @@ FROM python:3.12.13-slim-bookworm@sha256:4766d8b510c428e595d74b9cc5bbb2fae8e2631
 
 ARG PAGEWISE_VERSION
 ARG PAGEWISE_REVISION
+ARG PIP_NO_INDEX=0
 LABEL org.opencontainers.image.source="https://github.com/ebmurha/pagewise-extractor" \
       org.opencontainers.image.version="${PAGEWISE_VERSION}" \
       org.opencontainers.image.revision="${PAGEWISE_REVISION}" \
@@ -18,10 +19,11 @@ CMD ["--help"]
 
 FROM runtime AS core
 RUN --mount=type=bind,source=wheelhouse,target=/wheels \
-    python -m pip install --no-cache-dir "/wheels/pagewise_extract-${PAGEWISE_VERSION}-py3-none-any.whl"
+    python -m pip install --no-cache-dir --find-links /wheels "/wheels/pagewise_extract-${PAGEWISE_VERSION}-py3-none-any.whl"
 USER pagewise
 
-FROM runtime AS ocr
+FROM core AS ocr
+USER root
 RUN --mount=type=bind,source=wheelhouse,target=/wheels \
-    python -m pip install --no-cache-dir "/wheels/pagewise_extract-${PAGEWISE_VERSION}-py3-none-any.whl[ocr]"
+    python -m pip install --no-cache-dir --find-links /wheels "/wheels/pagewise_extract-${PAGEWISE_VERSION}-py3-none-any.whl[ocr]"
 USER pagewise

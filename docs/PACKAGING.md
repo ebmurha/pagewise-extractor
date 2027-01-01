@@ -87,7 +87,7 @@ docker build --target core --build-arg PAGEWISE_VERSION=1.0.0.dev20 --build-arg 
 docker build --target ocr --build-arg PAGEWISE_VERSION=1.0.0.dev20 --build-arg PAGEWISE_REVISION="$revision" -t pagewise-local:ocr .
 ```
 
-Keep `wheelhouse/` limited to the candidate wheel. The build context excludes the working tree and both images consume the same wheel. Use `docker image ls pagewise-local` to inspect image sizes. These tags are local.
+Keep `wheelhouse/` limited to the candidate wheel and any explicitly prepared dependency wheels. The build context excludes the working tree and both images consume the same Pagewise wheel. With the base image and build frontend already available locally, prefetch the selected Linux Python 3.12 dependency wheels into `wheelhouse/` and add `--network none --build-arg PIP_NO_INDEX=1` for a package build without network access. Use `docker image ls pagewise-local` to inspect image sizes. These tags are local.
 
 Set up a text-bearing `input.pdf` or a `scan.pdf` in the current directory. Prepare the cache with network access, then run extraction with networking disabled:
 
@@ -98,4 +98,4 @@ docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/pagewise-
 docker run --rm --network none --mount "type=bind,src=$PWD,dst=/input,readonly" --mount "type=bind,src=$PWD/pagewise-models,dst=/models,readonly" pagewise-local:ocr extract /input/scan.pdf --ocr always --language en --model-cache /models --format json
 ```
 
-Use dedicated input directories for private jobs. For file exports, add a separate writable mount at `/output` and pass `--export-dir /output` and the desired export flag. On Linux, use a matching host UID and GID for writable mounts. With Docker Desktop, grant mount access to the files and use the same writable cache path for preparation. Containers use native PDF and CPU RapidOCR. Use package-manager installs for the other optional providers.
+Use dedicated input directories for private jobs. For exports, mount a writable Linux filesystem or Docker volume at `/output` and pass a new destination such as `--export-dir /output/run-01` with the desired export flag. The output filesystem must support an atomic rename to a new directory. On Windows, use a Linux-backed volume for exports and a read-only host bind for inputs. On Linux, use a matching host UID and GID for writable binds. Containers use native PDF and CPU RapidOCR. Use package-manager installs for the other optional providers.

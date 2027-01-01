@@ -1,5 +1,5 @@
-# The container build consumes only the selected wheel and Dockerfile.
+# The container build consumes only the selected wheel, optional dependency wheels, and Dockerfile.
 **
 !Dockerfile
 !wheelhouse/
-!wheelhouse/pagewise_extract-*.whl
+!wheelhouse/*.whl
