@@ -261,6 +261,9 @@ class ExtractionConfig:
     marker_accept_terms: bool = False
     marker_executable: Path | None = None
     marker_profile_path: Path | None = None
+    ollama_timeout_seconds: int = 300
+    ollama_allow_remote: bool = False
+    ollama_allow_insecure_lan: bool = False
     _marker_profile_bytes: bytes | None = field(default=None, init=False, repr=False, compare=False)
 
     @classmethod
@@ -286,6 +289,11 @@ class ExtractionConfig:
             del data["marker_timeout_seconds"]
         if not self.marker_accept_terms:
             del data["marker_accept_terms"]
+        if self.ollama_timeout_seconds == 300:
+            del data["ollama_timeout_seconds"]
+        for name in ("ollama_allow_remote", "ollama_allow_insecure_lan"):
+            if not data[name]:
+                del data[name]
         if not self.combined_markdown:
             del data["combined_markdown"]
         for key, value in list(data.items()):
@@ -317,6 +325,7 @@ class ExtractionConfig:
         if any(type(getattr(self, name)) is not bool for name in (
             "fallback_enabled", "force_ocr", "force_fallback", "validate_text_quality", "prefer_visual_tables",
             "detect_two_up", "fail_fast", "resume", "separate_runs", "combined_markdown",
+            "ollama_allow_remote", "ollama_allow_insecure_lan",
         )):
             raise ConfigurationError("Processing switches must be boolean.")
         if self.output_format != "markdown":
@@ -346,7 +355,10 @@ class ExtractionConfig:
             or self.ocr_provider != "marker" or self.force_fallback
         ):
             raise ConfigurationError("An absolute marker_profile_path requires the Marker OCR route.")
-        if self.text_provider == "pdfium" and self.ocr_provider == "marker":
+        if self.text_provider == "pdfium" and self.force_fallback:
+            if self.ocr_provider is not None or self.prefer_visual_tables:
+                raise ConfigurationError("Forced PDFium vision requires OCR none and visual tables off.")
+        elif self.text_provider == "pdfium" and self.ocr_provider == "marker":
             if (not self.force_ocr or self.fallback_enabled or self.force_fallback or self.prefer_visual_tables
                     or self.fallback_provider is not None):
                 raise ConfigurationError("PDFium with Marker requires forced OCR, visual tables off and no fallback.")
@@ -366,19 +378,65 @@ class ExtractionConfig:
             raise ConfigurationError("marker_render_dpi must be within 72 to 600.")
         if type(self.render_dpi) is not int or not 72 <= self.render_dpi <= 600:
             raise ConfigurationError("render_dpi must be within 72 to 600.")
-        if self.ollama_endpoint is not None:
-            from urllib.parse import urlsplit
+        if type(self.ollama_timeout_seconds) is not int or not 1 <= self.ollama_timeout_seconds <= 1800:
+            raise ConfigurationError("ollama_timeout_seconds must be an integer from 1 to 1800.")
+        if self.ollama_endpoint is not None or self.fallback_enabled or self.force_fallback:
+            self.ollama_origin()
+        if self.fallback_enabled or self.force_fallback:
+            self.local_ollama_model()
+            if not isinstance(self.ollama_prompt, str) or not self.ollama_prompt.strip() or len(self.ollama_prompt) > 8192:
+                raise ConfigurationError("The Ollama prompt must contain 1 to 8192 characters.")
 
+    def ollama_origin(self):
+        from ipaddress import ip_address, ip_network
+        from urllib.parse import urlsplit
+
+        try:
+            value = self.ollama_endpoint if self.ollama_endpoint is not None else "http://127.0.0.1:11434"
+            if not isinstance(value, str) or not value or any(
+                c.isspace() or ord(c) < 32 or ord(c) > 126 or c in "\\?#%" for c in value
+            ):
+                raise ValueError
+            origin = urlsplit(value if "://" in value else "http://" + value)
+            host = origin.hostname
+            if (origin.scheme not in ("http", "https") or not host or origin.username is not None
+                    or origin.password is not None or origin.path not in ("", "/")
+                    or origin.netloc.endswith(":") or origin.port == 0):
+                raise ValueError
+            literal = f"[{host}]" if ":" in host else host
+            if not re.fullmatch(re.escape(literal) + r"(?::[0-9]{1,5})?", origin.netloc, re.IGNORECASE):
+                raise ValueError
             try:
-                value = self.ollama_endpoint
-                if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 or c == "\\" for c in value):
-                    raise ValueError
-                # The endpoint is serialized with the config even if fallback is disabled.
-                endpoint = urlsplit(value if "://" in value else "//" + value)
-                if ((value and not endpoint.hostname) or endpoint.username is not None
-                        or endpoint.password is not None or endpoint.query or endpoint.fragment):
-                    raise ValueError
-            except (TypeError, ValueError):
-                raise ConfigurationError(
-                    "Use an Ollama endpoint without credentials, query parameters, or fragments."
-                ) from None
+                address = ip_address(host)
+            except ValueError:
+                address = None
+                if len(host) > 253 or origin.netloc.startswith("[") or not all(
+                    re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in host.split(".")
+                ):
+                    raise ValueError from None
+        except (TypeError, ValueError):
+            raise ConfigurationError(
+                "Use an Ollama HTTP or HTTPS origin without credentials, paths, query parameters, or fragments."
+            ) from None
+        loopback = host == "localhost" or (address is not None and address.is_loopback)
+        if not loopback:
+            if self.ollama_allow_remote is not True:
+                raise ConfigurationError("Remote Ollama requires explicit authorization.")
+            if origin.scheme == "http" and (
+                self.ollama_allow_insecure_lan is not True or address is None or address.version != 4
+                or not any(address in ip_network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+            ):
+                raise ConfigurationError("Remote Ollama requires TLS except for explicitly authorized private LAN testing.")
+        if host == "localhost" and origin.scheme == "http":
+            host = "127.0.0.1"
+        return origin.scheme, host, origin.port or (443 if origin.scheme == "https" else 11434)
+
+    def local_ollama_model(self):
+        model = self.ollama_model
+        if (not isinstance(model, str) or len(model) > 160
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*){0,2}"
+                                    r"(?::[A-Za-z0-9][A-Za-z0-9_.-]*)?", model)
+                or any(part.lower() == "cloud" or part.lower().endswith("-cloud")
+                       for part in re.split(r"[:/]", model))):
+            raise ConfigurationError("Select a local Ollama model name without a cloud alias.")
+        return model if ":" in model else model + ":latest"

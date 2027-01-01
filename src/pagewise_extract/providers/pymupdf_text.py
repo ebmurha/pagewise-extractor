@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 from pathlib import Path
 from typing import Any
 
@@ -19,34 +20,35 @@ class PyMuPDFTextExtractor(PageExtractor):
 
     def validate(self, config: ExtractionConfig) -> ProviderCapability:
         try:
-            import fitz  # type: ignore  # noqa: F401
-        except Exception:
+            _pymupdf()
+        except ProviderError:
             return ProviderCapability(
                 provider=self.name,
                 available=False,
                 missing_python_packages=["PyMuPDF"],
-                fatal=["PyMuPDF is required when text_provider='pymupdf'."],
+                fatal=["Provide a licensed PyMuPDF installation when text_provider='pymupdf'."],
             )
         return ProviderCapability(provider=self.name, available=True)
 
     def extract_page(
         self,
-        pdf_path: Path,
+        pdf_path: Path | bytes,
         page_number: int,
         total_pages: int,
         config: ExtractionConfig,
     ) -> ProviderResult:
         try:
-            import fitz  # type: ignore
-
-            with fitz.open(str(pdf_path)) as document:
+            pymupdf, version = _pymupdf()
+            opened = (pymupdf.open(stream=pdf_path, filetype="pdf") if isinstance(pdf_path, bytes)
+                      else pymupdf.open(str(pdf_path)))
+            with opened as document:
                 page = document.load_page(page_number - 1)
                 text = page.get_text("text", sort=True).strip()
                 layout_artifacts = _extract_layout_artifacts(page, page_number)
                 fonts = page.get_fonts(full=True)
                 spacing_ratio, spacing_pairs = _suspicious_word_spacing(page)
-        except Exception as exc:
-            raise ProviderError(f"PyMuPDF text extraction failed: {exc}") from exc
+        except Exception:
+            raise ProviderError("PyMuPDF could not extract text from the selected page.") from None
 
         quality = assess_embedded_text(
             text,
@@ -68,6 +70,7 @@ class PyMuPDFTextExtractor(PageExtractor):
             status=status,
             characters=len(text),
             metadata={
+                "provider_version": version,
                 "page_number": page_number,
                 "total_pages": total_pages,
                 "quality_score": quality.score,
@@ -76,6 +79,20 @@ class PyMuPDFTextExtractor(PageExtractor):
             },
             layout_artifacts=layout_artifacts,
         )
+
+
+def _pymupdf():
+    try:
+        import pymupdf
+
+        version = pymupdf.VersionBind
+        if (not isinstance(version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", version)
+                or not callable(pymupdf.open) or not callable(pymupdf.Document.load_page)
+                or not callable(pymupdf.Page.get_text)):
+            raise ValueError
+    except (AttributeError, ImportError, OSError, RuntimeError, ValueError):
+        raise ProviderError("A compatible PyMuPDF installation is unavailable.") from None
+    return pymupdf, version
 
 
 def _extract_layout_artifacts(page: Any, page_number: int) -> list[LayoutArtifact]:

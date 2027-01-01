@@ -23,6 +23,9 @@ def add_processing_arguments(parser):
     parser.add_argument("--output-root", default="output", help="Directory where extraction outputs are written")
     parser.add_argument("--ollama-model", default="deepseek-ocr", help="Ollama model used for fallback OCR")
     parser.add_argument("--ollama-endpoint", default=None, help="Optional Ollama endpoint/host")
+    parser.add_argument("--ollama-timeout-seconds", type=int, default=300, help="Ollama deadline per page")
+    parser.add_argument("--ollama-allow-remote", action="store_true", help="Authorize the selected remote Ollama server")
+    parser.add_argument("--ollama-allow-insecure-lan", action="store_true", help="Permit an authorized private LAN test")
     parser.add_argument("--marker-model-cache-dir", type=Path, help="Existing Marker model cache directory")
     parser.add_argument("--marker-executable", type=Path, help="Absolute path to an existing marker_single executable")
     parser.add_argument("--marker-profile", type=Path, help="Absolute path to a trusted Marker compatibility profile")
@@ -80,6 +83,9 @@ def processing_config(args) -> ExtractionConfig:
         marker_profile_path=args.marker_profile,
         ollama_model=args.ollama_model,
         ollama_endpoint=args.ollama_endpoint,
+        ollama_timeout_seconds=args.ollama_timeout_seconds,
+        ollama_allow_remote=args.ollama_allow_remote,
+        ollama_allow_insecure_lan=args.ollama_allow_insecure_lan,
         render_dpi=args.render_dpi,
         separate_runs=args.separate_runs,
         fail_fast=args.fail_fast,
@@ -142,10 +148,6 @@ def _format_environment_report(report: EnvironmentReport) -> str:
         lines.append("install hints:")
         if "marker_single" in report.missing_binaries:
             lines.append("- marker_single: select an existing Marker installation with --marker-executable.")
-        if "ollama" in report.missing_binaries:
-            lines.append("- ollama: install Ollama and ensure the ollama executable is on PATH.")
-        if "pdftoppm" in report.missing_binaries:
-            lines.append("- pdftoppm: install Poppler and ensure its bin directory is on PATH.")
     return "\n".join(lines)
 
 

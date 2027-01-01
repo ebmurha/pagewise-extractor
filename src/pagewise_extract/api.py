@@ -32,7 +32,7 @@ from .progress import (
 )
 from .providers.marker_ocr import MarkerOCRExtractor, marker_profile, read_marker_profile
 from .providers.subprocesses import CommandFailure
-from .providers.ollama_vision import OllamaVisionExtractor
+from .providers.ollama_vision import OllamaFailure, OllamaModelChanged, OllamaVisionExtractor, valid_ollama_identity
 from .providers.pdfium import PDFiumProvider, _PDFIUM_LOCK, check_pdfium, iter_physical_pages, open_pdf
 from .providers.pymupdf_text import PyMuPDFTextExtractor
 
@@ -88,11 +88,11 @@ def process_pdf(
 
     with _run_lock(root):
         existing = load_progress(root / PROGRESS_FILE_NAME)
-        if config.text_provider == "pdfium" and config.ocr_provider != "marker":
+        if config.text_provider == "pdfium" and config.ocr_provider != "marker" and not config.force_fallback:
             provider = PDFiumProvider()
             options = config.local_options()
             with provider.open_pages(content, options) as (document, total, deadline):
-                def outcomes(report, selected):
+                def outcomes(report, selected, _pages):
                     capability = report.providers.get("rapidocr")
                     unavailable = capability is not None and not capability.available
                     effective = replace(options, ocr="never", preprocessing=None) if unavailable else options
@@ -104,11 +104,15 @@ def process_pdf(
                                 existing, outcomes, logger)
         total = get_total_pages(content)
 
-        provider_source = content if config.text_provider == "pdfium" else source
-
-        def outcomes(report, selected):
-            return iter_physical_pages(total, lambda number: _legacy_page(provider_source, number, total, config, report),
-                                       selected=selected)
+        def outcomes(report, selected, pages):
+            vision = None
+            if config.fallback_enabled or config.force_fallback:
+                digest = next((attempt.metadata["model_digest"] for page in pages.values()
+                               for attempt in page.attempts if "model_digest" in attempt.metadata), None)
+                vision = OllamaVisionExtractor(digest)
+            return iter_physical_pages(
+                total, lambda number: _legacy_page(content, number, total, config, report, vision), selected=selected,
+            )
 
         return _persist(source, root, source_hash, total, config, explicit_run_id, identifier,
                         existing, outcomes, logger)
@@ -141,6 +145,7 @@ def _persist(source, root, source_hash, total, config, explicit_id, identifier, 
 
     selected = [number for number in range(1, total + 1) if number not in pages or pages[number].status == "failed"]
     committed = existing
+    running = None
     failures = {number for number, page in pages.items() if page.status == "failed"}
     try:
         if selected:
@@ -159,7 +164,7 @@ def _persist(source, root, source_hash, total, config, explicit_id, identifier, 
         atomic_write_json(progress_path, running, identifier)
         committed = running
 
-        results = outcomes(report, selected) if selected else ()
+        results = outcomes(report, selected, pages) if selected else ()
         for page in results:
             previous = committed["pages"].get(str(page.number))
             result, payload = _commit_page(root, config, page, previous)
@@ -191,6 +196,10 @@ def _persist(source, root, source_hash, total, config, explicit_id, identifier, 
         completed = utc_now()
         final["completed_at"] = completed.isoformat()
         atomic_write_json(progress_path, final, identifier)
+    except OllamaModelChanged:
+        if existing is not None and committed is running:
+            atomic_write_json(progress_path, existing, identifier, refresh_timestamp=False)
+        raise
     except KeyboardInterrupt:
         try:
             # A write can publish successfully before control returns here.
@@ -217,7 +226,7 @@ def _commit_page(root, config, page, previous):
     path = root / page_filename(page.number)
     body = (_failure_body(page.number, page.error) if page.error else
             _page_body(page.number, page.text, page.artifacts))
-    if config.text_provider == "pdfium" or (page.attempts and page.attempts[-1].provider == "marker"):
+    if config.text_provider == "pdfium" or (page.attempts and page.attempts[-1].provider in ("marker", "ollama")):
         body = _inert_source_markup(body)
     try:
         payload = body.encode("utf-8")
@@ -290,11 +299,11 @@ def _local_page(item, config, unavailable):
     return _Page(item.number, status, item.text, len(item.text), item.duration, attempts, artifacts)
 
 
-def _legacy_page(source, number, total, config, report):
+def _legacy_page(source, number, total, config, report, vision):
     start = time.perf_counter()
     attempts = []
     try:
-        final = _extract_page_with_providers(source, number, total, config, attempts, report.providers)
+        final = _extract_page_with_providers(source, number, total, config, attempts, report.providers, vision)
         if attempts[-1].provider == "ollama":
             status = "fallback_ok"
         elif any(item.status == "low_quality" for item in attempts[:-1]):
@@ -322,13 +331,13 @@ def _legacy_steps(config):
     return steps
 
 
-def _extract_page_with_providers(source, number, total, config, attempts, available):
+def _extract_page_with_providers(source, number, total, config, attempts, available, vision):
     if config.force_fallback:
         for name in (config.text_provider, config.ocr_provider):
             if name is not None:
                 attempts.append(ProviderAttempt(name, "skipped", error="force_fallback"))
     for factory, accepted in _legacy_steps(config):
-        provider = factory()
+        provider = vision if factory is OllamaVisionExtractor else factory()
         capability = available.get(provider.name)
         if capability is not None and not capability.available:
             attempts.append(ProviderAttempt(provider.name, "failed", error=f"{provider.name} is unavailable.",
@@ -348,13 +357,17 @@ def _run_provider(provider, source, number, total, config, attempts, accepted):
     start = time.perf_counter()
     try:
         result = provider.extract_page(source, number, total, config)
+    except OllamaModelChanged:
+        raise
     except Exception as exc:
         command_failure = provider.name == "marker" and isinstance(exc, CommandFailure)
+        vision_failure = provider.name == "ollama" and isinstance(exc, OllamaFailure)
+        version, metadata = _vision_attempt_identity(provider.provenance) if vision_failure else (None, {})
         attempts.append(ProviderAttempt(
             provider.name, "failed", duration_seconds=round(time.perf_counter() - start, 3),
             error=f"{provider.name} failed for page {number}.",
-            version=marker_profile(config).version if command_failure else None,
-            reasons=[exc.reason if command_failure else "provider_execution_failed"],
+            version=marker_profile(config).version if command_failure else version, metadata=metadata,
+            reasons=[exc.reason if command_failure or vision_failure else "provider_execution_failed"],
         ))
         return None
     ok = (isinstance(result, ProviderResult) and isinstance(result.text, str)
@@ -371,16 +384,31 @@ def _run_provider(provider, source, number, total, config, attempts, accepted):
     reasons = [reason for reason in reasons[:32] if isinstance(reason, str)
                and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", reason)]
     version = None
+    metadata = {}
     if provider.name == "marker" and isinstance(result.metadata, dict):
         actual_version = result.metadata.get("provider_version")
         if actual_version == marker_profile(config).version:
             version = actual_version
+    elif provider.name == "pymupdf" and isinstance(result.metadata, dict):
+        actual_version = result.metadata.get("provider_version")
+        if isinstance(actual_version, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", actual_version):
+            version = actual_version
+    elif provider.name == "ollama" and isinstance(result.metadata, dict):
+        version, metadata = _vision_attempt_identity(result.metadata)
     attempts.append(ProviderAttempt(
         provider.name, "ok" if ok else "low_quality", version=version,
         characters=result.characters if type(result.characters) is int and result.characters >= 0 else 0,
-        duration_seconds=round(time.perf_counter() - start, 3), metadata={"provider_status": status}, reasons=reasons,
+        duration_seconds=round(time.perf_counter() - start, 3), metadata={**metadata, "provider_status": status},
+        reasons=reasons,
     ))
     return result if ok else None
+
+
+def _vision_attempt_identity(metadata):
+    version = metadata.get("server_version")
+    if not valid_ollama_identity(version, metadata.get("model_digest")) or not isinstance(metadata.get("model"), str):
+        return None, {}
+    return version, {key: metadata[key] for key in ("model", "model_digest")}
 
 
 def _validated_run_id(run_id):
@@ -488,6 +516,10 @@ def _verify_checkpoint(progress, root, total, explicit_id, config):
             raise ValueError
         pages = {number: _restore_page(number, records[str(number)], root, started, completed or updated, config)
                  for number in selected}
+        digests = {attempt.metadata["model_digest"] for page in pages.values()
+                   for attempt in page.attempts if "model_digest" in attempt.metadata}
+        if len(digests) > 1:
+            raise ValueError
         failures = [number for number, page in pages.items() if page.status == "failed"]
         failed_pages = progress["failed_pages"]
         if (not isinstance(failed_pages, list) or any(type(n) is not int for n in failed_pages)
@@ -512,7 +544,7 @@ def _restore_page(number, record, root, started, updated, config):
     if not isinstance(records, list) or not 1 <= len(records) <= 5:
         raise ValueError
     attempts = [ProviderAttempt(**item) for item in records]
-    if (any(not _valid_attempt(item, number) for item in attempts) or not _ordered_attempts(attempts, config)
+    if (any(not _valid_attempt(item, number, config) for item in attempts) or not _ordered_attempts(attempts, config)
             or record["fallback_used"] != any(a.provider == "ollama" and a.status != "skipped" for a in attempts)):
         raise ValueError
     layout = record["layout_artifacts"]
@@ -536,7 +568,14 @@ def _restore_page(number, record, root, started, updated, config):
                                 record["final_provider"], record["fallback_used"], attempts, artifacts, error)
 
 
-def _valid_attempt(item, number):
+def _valid_attempt(item, number, config):
+    if not isinstance(item.metadata, dict):
+        return False
+    identity = item.metadata.keys() - {"provider_status"}
+    if identity and (item.provider != "ollama" or identity != {"model", "model_digest"}
+                     or item.metadata["model"] != config.local_ollama_model()
+                     or not valid_ollama_identity(item.version, item.metadata["model_digest"])):
+        return False
     return (
         item.provider in _PROVIDERS and item.status in ("ok", "blank", "skipped", "low_quality", "failed",
                                                          "quality_unresolved")
@@ -546,7 +585,6 @@ def _valid_attempt(item, number):
         and item.error in (None, "force_fallback", f"{item.provider} is unavailable.",
                            "RapidOCR is unavailable.", f"{item.provider} failed for page {number}.",
                            f"{item.provider} returned an invalid result.")
-        and isinstance(item.metadata, dict) and not (item.metadata.keys() - {"provider_status"})
         and (item.metadata.get("provider_status") is None or isinstance(item.metadata["provider_status"], str)
              and re.fullmatch(r"[a-z_]{1,40}", item.metadata["provider_status"]))
         and (item.page_number is None or type(item.page_number) is int and item.page_number == number)
@@ -562,14 +600,14 @@ def _ordered_attempts(attempts, config):
     names = tuple(item.provider for item in attempts)
     if any(item.status in ("ok", "blank") for item in attempts[:-1]):
         return False
+    if config.force_fallback:
+        skipped = tuple(name for name in (config.text_provider, config.ocr_provider) if name is not None)
+        return names == (*skipped, "ollama") and all(item.status == "skipped" for item in attempts[:-1])
     if config.text_provider == "pdfium" and config.ocr_provider != "marker":
         if names == ("pdfium",):
             return not config.force_ocr or attempts[-1].status == "failed"
         if config.ocr_provider != "rapidocr":
             return False
         return names == (("rapidocr",) if config.force_ocr else ("pdfium", "rapidocr"))
-    if config.force_fallback:
-        skipped = tuple(name for name in (config.text_provider, config.ocr_provider) if name is not None)
-        return names == (*skipped, "ollama") and all(item.status == "skipped" for item in attempts[:-1])
     steps = tuple(factory.name for factory, _ in _legacy_steps(config))
     return names == steps[:len(names)] and all(item.status != "skipped" for item in attempts)

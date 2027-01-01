@@ -26,9 +26,10 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def atomic_write_json(path: Path, data: dict[str, Any], run_id: str) -> None:
+def atomic_write_json(path: Path, data: dict[str, Any], run_id: str, *, refresh_timestamp: bool = True) -> None:
     try:
-        data["updated_at"] = utc_now().isoformat()
+        if refresh_timestamp:
+            data["updated_at"] = utc_now().isoformat()
         payload = json.dumps(data, indent=2, allow_nan=False).encode("utf-8")
     except (ValueError, TypeError, RecursionError):
         raise ProgressError("Unable to serialize processing progress.") from None

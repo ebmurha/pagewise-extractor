@@ -45,9 +45,7 @@ def validate_environment(config: ExtractionConfig | None = None) -> EnvironmentR
         providers["marker"] = MarkerOCRExtractor().validate(config)
 
     if config.fallback_provider == "ollama" and (config.fallback_enabled or config.force_fallback):
-        capability = OllamaVisionExtractor().validate(config)
-        _inactive_legacy_route(capability, required=config.force_fallback, label="Ollama")
-        providers["ollama"] = capability
+        providers["ollama"] = OllamaVisionExtractor().validate(config)
 
     missing_python_packages: list[str] = []
     missing_binaries: list[str] = []
@@ -67,15 +65,3 @@ def validate_environment(config: ExtractionConfig | None = None) -> EnvironmentR
         degraded_capabilities=degraded,
         fatal_blockers=fatal,
     )
-
-
-def _inactive_legacy_route(capability, *, required, label):
-    if capability.available:
-        message = f"{label} execution is unavailable in this build."
-    else:
-        message = f"{label} dependencies are unavailable."
-    capability.available = False
-    if required and not capability.fatal:
-        capability.fatal.append(message)
-    elif not required:
-        capability.degraded = [message]

@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev18
+
+- Use caller-managed PyMuPDF for optional native text extraction.
+- Add explicit Ollama vision using prepared local models and bounded PDFium page input.
+
 ## 1.0.0.dev17
 
 - Support local Marker profile overrides and provide a Marker 2.2.1 fast-mode profile.

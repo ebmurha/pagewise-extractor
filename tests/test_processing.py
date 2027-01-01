@@ -185,15 +185,13 @@ class DurableProcessingTests(unittest.TestCase):
 
     def test_legacy_runtime_is_not_activated_by_binary_discovery(self):
         with patch("shutil.which", return_value="present"):
-            for config, provider in ((ExtractionConfig(force_ocr=True), "marker"),
-                                     (ExtractionConfig(force_fallback=True), "ollama")):
-                with self.subTest(provider=provider):
-                    report = validate_environment(config)
-                    self.assertTrue(report.has_fatal_errors)
-                    self.assertEqual(set(report.providers), {provider})
-                    self.assertFalse(report.providers[provider].available)
-                    with self.assertRaises(DependencyMissingError):
-                        process_pdf(self.pdf, self.output, config=config)
+            config = ExtractionConfig(force_ocr=True)
+            report = validate_environment(config)
+            self.assertTrue(report.has_fatal_errors)
+            self.assertEqual(set(report.providers), {"marker"})
+            self.assertFalse(report.providers["marker"].available)
+            with self.assertRaises(DependencyMissingError):
+                process_pdf(self.pdf, self.output, config=config)
         self.assertFalse(list(self.output.rglob("progress.json")))
 
     def test_cli_returns_one_json_envelope_and_nonzero_on_conflict(self):

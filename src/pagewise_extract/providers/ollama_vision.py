@@ -1,135 +1,221 @@
-"""Ollama vision fallback provider."""
+"""Generate vision text using an already installed local Ollama model."""
 
 from __future__ import annotations
 
-import os
+import base64
+import http.client
+import json
 import re
-import shutil
-import subprocess
-import tempfile
+import socket
+import threading
+import time
+from contextlib import closing
 from pathlib import Path
+from queue import Empty, Queue
 
-from ..config import ExtractionConfig
-from ..exceptions import ProviderError
+from ..config import ExtractOptions, ExtractionConfig
+from ..document import _read_source
+from ..exceptions import InvalidInputError, ProgressError, ProviderError
+from ..images import _BoundedOutput, _ImageByteLimit
 from ..models import ProviderCapability, ProviderResult
-from .base import PageExtractor, clean_console_output, markdown_layout_artifacts, snippet, text_quality_status
+from ..progress import _unique_json_keys
+from .base import PageExtractor, markdown_layout_artifacts, text_quality_status
+from .pdfium import _PDFIUM_LOCK, open_pdf, render_raster
 
-OLLAMA_CMD = "ollama"
-PDFTOPPM_CMD = "pdftoppm"
 DEEPSEEK_TAG_RE = re.compile(r"<\|/?(?:ref|det)\|>")
 DEEPSEEK_DET_BLOCK_RE = re.compile(r"<\|det\|>\[\[[^\]]+\]\]<\|/det\|>")
 DEEPSEEK_LABEL_LINES = {
-    "text",
-    "title",
-    "section_header",
-    "sub_title",
-    "caption",
-    "footnote",
-    "formula",
-    "list_item",
-    "table",
+    "text", "title", "section_header", "sub_title", "caption", "footnote", "formula", "list_item", "table",
 }
+_MODEL_DIGEST = re.compile(r"[a-f0-9]{64}")
+_SERVER_VERSION = re.compile(r"(\d{1,4})\.(\d{1,4})\.(\d{1,4})")
+_IMAGE_BYTES = 16 * 1024 * 1024
+_REQUEST_BYTES = 24 * 1024 * 1024
+_RESPONSE_BYTES = 8 * 1024 * 1024
+_METADATA_BYTES = 2 * 1024 * 1024
+
+
+class OllamaFailure(ProviderError):
+    def __init__(self, reason: str):
+        super().__init__("The Ollama vision request failed.")
+        self.reason = reason
+
+
+class OllamaModelChanged(ProgressError):
+    pass
+
+
+def valid_ollama_identity(version, digest):
+    return (isinstance(version, str) and bool(_SERVER_VERSION.fullmatch(version))
+            and isinstance(digest, str) and bool(_MODEL_DIGEST.fullmatch(digest)))
 
 
 class OllamaVisionExtractor(PageExtractor):
     name = "ollama"
 
+    def __init__(self, expected_digest: str | None = None):
+        self.expected_digest = expected_digest
+        self.provenance: dict[str, str] = {}
+
     def validate(self, config: ExtractionConfig) -> ProviderCapability:
-        missing = []
-        if shutil.which(OLLAMA_CMD) is None:
-            missing.append(OLLAMA_CMD)
-        if shutil.which(PDFTOPPM_CMD) is None:
-            missing.append(PDFTOPPM_CMD)
-        fatal = []
-        if missing and config.force_fallback:
-            fatal.append("Forced Ollama fallback requires ollama and pdftoppm on PATH.")
-        degraded = []
-        if missing and config.fallback_enabled and not config.force_fallback:
-            degraded.append("Ollama fallback is configured but not fully available.")
-        return ProviderCapability(
-            provider=self.name,
-            available=not missing,
-            missing_binaries=missing,
-            degraded=degraded,
-            fatal=fatal,
-        )
+        config.ollama_origin()
+        config.local_ollama_model()
+        try:
+            from PIL import Image  # noqa: F401
+        except (ImportError, OSError):
+            message = "Install pagewise-extract[vision] for Ollama page rendering."
+            return ProviderCapability(self.name, False, ["Pillow"], fatal=[message] if config.force_fallback else [],
+                                      degraded=[] if config.force_fallback else [message])
+        return ProviderCapability(self.name, True)
 
     def extract_page(
-        self,
-        pdf_path: Path,
-        page_number: int,
-        total_pages: int,
-        config: ExtractionConfig,
+        self, pdf_path: Path | bytes, page_number: int, total_pages: int, config: ExtractionConfig,
     ) -> ProviderResult:
-        env = os.environ.copy()
-        if config.ollama_endpoint:
-            env["OLLAMA_HOST"] = config.ollama_endpoint
-
-        with tempfile.TemporaryDirectory(prefix="pagewise_ollama_") as temp_dir_str:
-            temp_dir = Path(temp_dir_str)
-            page_prefix = temp_dir / f"page-{page_number}"
-            image_path = page_prefix.with_suffix(".png")
-            render_cmd = [
-                PDFTOPPM_CMD,
-                "-r",
-                str(config.render_dpi),
-                "-f",
-                str(page_number),
-                "-l",
-                str(page_number),
-                "-singlefile",
-                "-png",
-                str(pdf_path),
-                str(page_prefix),
-            ]
-            render = subprocess.run(
-                render_cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
-            if render.returncode != 0:
-                raise ProviderError(
-                    f"pdftoppm exited with code {render.returncode}: "
-                    f"{clean_console_output(render.stderr or render.stdout)}"
-                )
-            if not image_path.exists():
-                raise ProviderError(f"pdftoppm did not create expected page image: {image_path.name}")
-
-            prompt = f"{image_path}\n{config.ollama_prompt}"
-            ocr_cmd = [OLLAMA_CMD, "run", config.ollama_model, "--hidethinking", prompt]
-            result = subprocess.run(
-                ocr_cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-                env=env,
-            )
-            if result.returncode != 0:
-                raise ProviderError(
-                    f"ollama run exited with code {result.returncode}. "
-                    f"stdout={snippet(result.stdout or '')!r} stderr={snippet(result.stderr or '')!r}"
-                )
-            text = _normalize_ollama_output(result.stdout or "")
-
+        self.provenance = {}
+        deadline = time.monotonic() + config.ollama_timeout_seconds
+        origin = config.ollama_origin()
+        model = config.local_ollama_model()
+        version, digest = _model_identity(origin, model, deadline)
+        if self.expected_digest is not None and digest != self.expected_digest:
+            raise OllamaModelChanged("The installed Ollama model changed. Use a separate run.")
+        self.expected_digest = digest
+        self.provenance = {"server_version": version, "model": model, "model_digest": digest}
+        try:
+            image = _render_png(pdf_path, page_number, config.render_dpi)
+        except OllamaFailure:
+            raise
+        except (InvalidInputError, ProviderError, OSError, RuntimeError, ValueError):
+            raise OllamaFailure("image_render_failed") from None
+        result = _request(origin, "/api/generate", deadline, _RESPONSE_BYTES, {
+            "model": model, "prompt": config.ollama_prompt, "images": [base64.b64encode(image).decode("ascii")],
+            "stream": False, "options": {"num_predict": 2048, "temperature": 0},
+        })
+        if (result.get("done") is not True or result.get("done_reason") != "stop"
+                or result.get("model") != model or not isinstance(result.get("response"), str) or _is_remote(result)):
+            raise OllamaFailure("invalid_generation")
+        raw_text = result["response"]
+        if "<|det|>" in DEEPSEEK_DET_BLOCK_RE.sub("", raw_text):
+            raise OllamaFailure("invalid_generation")
+        text = _normalize_ollama_output(raw_text)
         status = text_quality_status(
-            text,
-            config.min_ocr_chars,
-            ok_status="ollama_ok",
-            empty_status="ollama_empty",
+            text, config.min_ocr_chars, ok_status="ollama_ok", empty_status="ollama_empty",
             low_status="ollama_low_quality",
         )
-        return ProviderResult(
-            text=text,
-            status=status,
-            characters=len(text),
-            metadata={"model": config.ollama_model, "render_dpi": config.render_dpi},
-            layout_artifacts=markdown_layout_artifacts(text, page_number),
-        )
+        return ProviderResult(text=text, status=status, characters=len(text), metadata=self.provenance.copy(),
+                              layout_artifacts=markdown_layout_artifacts(text, page_number))
+
+
+def _render_png(source, number, dpi):
+    limits = ExtractOptions()
+    content = _read_source(source, limits.max_input_bytes)
+    with _PDFIUM_LOCK, closing(open_pdf(content, limits.max_pdf_pages)) as document:
+        with closing(document[number - 1]) as page, render_raster(page, dpi, limits.max_image_pixels) as image:
+            try:
+                with _BoundedOutput(_IMAGE_BYTES) as output:
+                    image.save(output, "PNG")
+                    return output.getvalue()
+            except _ImageByteLimit:
+                raise OllamaFailure("image_limit") from None
+
+
+def _is_remote(record):
+    return bool(record.get("remote_host") or record.get("remote_model") or record.get("cloud"))
+
+
+def _model_identity(origin, model, deadline):
+    version = _request(origin, "/api/version", deadline, _METADATA_BYTES).get("version")
+    match = _SERVER_VERSION.fullmatch(version) if isinstance(version, str) else None
+    if match is None or tuple(map(int, match.groups())) < (0, 13, 0):
+        raise OllamaFailure("unsupported_server")
+    entries = _request(origin, "/api/tags", deadline, _METADATA_BYTES).get("models")
+    if not isinstance(entries, list):
+        raise OllamaFailure("invalid_model_listing")
+    matches = [entry for entry in entries if isinstance(entry, dict) and entry.get("name", entry.get("model")) == model]
+    if len(matches) != 1:
+        raise OllamaFailure("model_unavailable")
+    entry = matches[0]
+    digest = entry.get("digest")
+    if (_is_remote(entry) or not isinstance(digest, str) or not _MODEL_DIGEST.fullmatch(digest)
+            or type(entry.get("size")) is not int or entry["size"] <= 0):
+        raise OllamaFailure("model_not_local")
+    show = _request(origin, "/api/show", deadline, _METADATA_BYTES, {"model": model})
+    capabilities = show.get("capabilities")
+    if _is_remote(show) or not isinstance(capabilities, list) or "vision" not in capabilities:
+        raise OllamaFailure("model_not_vision")
+    return version, digest
+
+
+def _request(origin, path, deadline, limit, data=None):
+    try:
+        payload = json.dumps(data, ensure_ascii=False).encode("utf-8") if data is not None else None
+    except UnicodeError:
+        raise OllamaFailure("invalid_request") from None
+    if payload is not None and len(payload) > _REQUEST_BYTES:
+        raise OllamaFailure("request_limit")
+    scheme, host, port = origin
+    timeout = deadline - time.monotonic()
+    if timeout <= 0:
+        raise OllamaFailure("timeout")
+    factory = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    connection = factory(host, port, timeout=timeout)
+    responses: Queue = Queue(maxsize=1)
+    cancelled = threading.Event()
+    connected = []
+
+    def exchange():
+        try:
+            connection.connect()
+            connected.append(connection.sock)
+            if cancelled.is_set() or time.monotonic() >= deadline:
+                return
+            connection.request("GET" if data is None else "POST", path, body=payload,
+                               headers={"Content-Type": "application/json", "Connection": "close"})
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    raise OllamaFailure("model_unavailable" if response.status == 404 else "http_failed")
+                length = response.length
+                if length is not None and length > limit:
+                    raise OllamaFailure("response_limit")
+                body = response.read(limit + 1)
+                if len(body) > limit:
+                    raise OllamaFailure("response_limit")
+                if length is not None and length != len(body):
+                    raise OllamaFailure("invalid_response")
+            value = json.loads(body, object_pairs_hook=_unique_json_keys)
+            if not isinstance(value, dict) or "error" in value:
+                raise OllamaFailure("invalid_response")
+        except OllamaFailure as exc:
+            responses.put(exc)
+        except TimeoutError:
+            responses.put(OllamaFailure("timeout"))
+        except (UnicodeError, ValueError, RecursionError):
+            responses.put(OllamaFailure("invalid_response"))
+        except (OSError, http.client.HTTPException):
+            responses.put(OllamaFailure("transport_failed"))
+        else:
+            responses.put(value)
+        finally:
+            connection.close()
+
+    # The wall clock includes DNS, TLS, headers, and the complete response.
+    # Cancellation closes the connected socket, even while http.client is reading.
+    threading.Thread(target=exchange, daemon=True).start()
+    try:
+        result = responses.get(timeout=max(0, deadline - time.monotonic()))
+        if time.monotonic() >= deadline:
+            raise OllamaFailure("timeout")
+        if isinstance(result, OllamaFailure):
+            raise result
+        return result
+    except Empty:
+        raise OllamaFailure("timeout") from None
+    finally:
+        cancelled.set()
+        if connected:
+            try:
+                connected[0].shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
 
 def _normalize_ollama_output(text: str) -> str:

@@ -221,50 +221,46 @@ class PackageApiTests(unittest.TestCase):
         self.assertEqual(artifacts[1].text, "Chart caption")
         self.assertEqual(artifacts[1].metadata["target"], "images/chart.png")
 
-    def test_validate_environment_reports_forced_fallback_missing_tools_as_fatal(self):
-        with patch("pagewise_extract.providers.pymupdf_text.PyMuPDFTextExtractor.validate", return_value=ProviderCapability("pymupdf", True)), \
-            patch("pagewise_extract.providers.marker_ocr.shutil.which", return_value="marker_single"), \
-            patch("pagewise_extract.providers.ollama_vision.shutil.which", return_value=None):
+    def test_validate_environment_reports_forced_fallback_missing_pillow(self):
+        with patch.dict(sys.modules, {"PIL": None}):
             report = validate_environment(ExtractionConfig(force_fallback=True))
 
         self.assertTrue(report.has_fatal_errors)
-        self.assertIn("ollama", report.missing_binaries)
-        self.assertIn("pdftoppm", report.missing_binaries)
+        self.assertIn("Pillow", report.missing_python_packages)
+        self.assertFalse(report.missing_binaries)
 
     def test_missing_marker_fails_fast_when_ocr_is_required(self):
-        def fake_which(command):
-            return None if command == "marker_single" else "tool"
-
-        with patch("pagewise_extract.providers.pymupdf_text.PyMuPDFTextExtractor.validate", return_value=ProviderCapability("pymupdf", True)), \
-            patch("pagewise_extract.providers.marker_ocr.shutil.which", side_effect=fake_which):
-            report = validate_environment(ExtractionConfig(force_ocr=True))
-
+        report = validate_environment(ExtractionConfig(force_ocr=True))
         self.assertTrue(report.has_fatal_errors)
-        self.assertIn("marker_single", report.missing_binaries)
+        self.assertFalse(report.providers["marker"].available)
 
 
 class RealPyMuPDFProviderTests(unittest.TestCase):
     def test_text_native_pdf_extraction_through_pymupdf(self):
         try:
-            import fitz  # type: ignore
+            import pymupdf
         except Exception:
             self.skipTest("PyMuPDF is not installed")
 
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             pdf_path = root / "native.pdf"
-            doc = fitz.open()
-            page = doc.new_page()
-            page.insert_text((72, 72), "This is embedded text from a text native PDF page.")
-            doc.save(str(pdf_path))
-            doc.close()
+            with pymupdf.open() as doc:
+                page = doc.new_page()
+                page.insert_text((72, 72), "This is embedded text from a text native PDF page.")
+                page.draw_rect((70, 90, 260, 150))
+                doc.save(str(pdf_path))
 
             from pagewise_extract.providers.pymupdf_text import PyMuPDFTextExtractor
 
             result = PyMuPDFTextExtractor().extract_page(pdf_path, 1, 1, ExtractionConfig(min_text_chars=10))
+            persisted = process_pdf(pdf_path, root / "out", config=ExtractionConfig(ocr_provider=None, min_text_chars=10))
 
         self.assertEqual(result.status, "text_ok")
         self.assertIn("embedded text", result.text)
+        self.assertEqual(persisted.status, "ok")
+        self.assertEqual(persisted.pages[0].attempts[0].version, pymupdf.VersionBind)
+        self.assertIn("drawing", {artifact.kind for artifact in persisted.pages[0].layout_artifacts})
 
 
 if __name__ == "__main__":
