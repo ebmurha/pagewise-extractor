@@ -1,6 +1,6 @@
 # Packaging
 
-The development distribution is `pagewise-extract` at `1.0.0.dev19`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
+The development distribution is `pagewise-extract` at `1.0.0.dev20`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
 
 Build a local wheel from the repository root.
 
@@ -12,11 +12,17 @@ python -m build --wheel
 In an isolated environment outside the checkout, install the wheel and check the command. Replace the example wheel path with your local artifact path.
 
 ```sh
-python -m pip install path/to/pagewise_extract-1.0.0.dev19-py3-none-any.whl
+python -m pip install path/to/pagewise_extract-1.0.0.dev20-py3-none-any.whl
 pagewise-extract doctor
 ```
 
-Install `"path/to/pagewise_extract-1.0.0.dev19-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
+## Project environments and standalone tools
+
+From the Pagewise checkout, use `python -m pip install .` in your Python environment or `pipx install .` for a standalone CLI. For a uv-managed project, use `uv add /path/to/pagewise-checkout` from that project. Replace the checkout path with a local candidate wheel if you prefer a built artifact. Append extras to the quoted path, for example `pipx install ".[ocr]"` from this checkout. When updating an existing environment, specify the extras you still want. For Docling, use the isolated CPU installation below.
+
+These commands use a local development source. The published legacy distribution uses the separate `pagewise-pdf-extractor` name. [Python package installation](https://packaging.python.org/en/latest/tutorials/installing-packages/) · [uv dependencies](https://docs.astral.sh/uv/concepts/projects/dependencies/) · [pipx examples](https://pipx.pypa.io/stable/reference/examples.html)
+
+Install `"path/to/pagewise_extract-1.0.0.dev20-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
 
 Install the `preprocessing` extra for raster preparation with Pillow and NumPy. Install both extras as `[ocr,preprocessing]` to combine raster preparation with Pagewise OCR.
 
@@ -40,7 +46,7 @@ Set `--ollama-timeout-seconds` for the per-page budget. Pagewise compares the in
 
 ### Docling CPU layout
 
-Install the optional `docling` extra with CPU PyTorch wheels. For example, use `uv pip install --torch-backend cpu "path/to/pagewise_extract-1.0.0.dev19-py3-none-any.whl[docling]"` in a dedicated environment.
+Install the optional `docling` extra with CPU PyTorch wheels. For example, use `uv pip install --torch-backend cpu "path/to/pagewise_extract-1.0.0.dev20-py3-none-any.whl[docling]"` in a dedicated environment.
 
 Prepare these files in a local directory and pass that directory as `provider_config.artifacts_path`. Pagewise verifies the files against the listed revisions before conversion.
 
@@ -69,3 +75,27 @@ The [default compatibility profile](../src/pagewise_extract/providers/marker_pro
 To upgrade independently, copy either JSON profile and edit the package versions to match your Marker environment. Adjust the CLI flags, child environment settings, and cache requirements where upstream has changed them. `cache_revisions` lists relative folders with a Surya manifest. `cache_files` maps relative paths to expected file sizes for a prepared snapshot. Use profiles and installations you trust. Run `--validate-environment`, then check one scanned page offline through the installed Pagewise command and confirm the resulting Markdown.
 
 Pagewise records the selected profile's SHA-256 in progress. Start a separate run after changing the profile so a resumed run uses the same runtime contract for every page. A Marker release that changes the expected Markdown format or cache validation mechanism may need an adapter update.
+
+## Local containers
+
+Use the same local wheel to build the Linux CPU `core` and `ocr` targets. The core target contains the base installation and the OCR target adds `[ocr]`. Both run the normal CLI as UID and GID 10001. Build from this checkout in a POSIX shell, including a Linux shell on Windows with Docker Desktop integration:
+
+```sh
+python -m build --wheel --outdir wheelhouse
+revision="$(git rev-parse HEAD)"
+docker build --target core --build-arg PAGEWISE_VERSION=1.0.0.dev20 --build-arg PAGEWISE_REVISION="$revision" -t pagewise-local:core .
+docker build --target ocr --build-arg PAGEWISE_VERSION=1.0.0.dev20 --build-arg PAGEWISE_REVISION="$revision" -t pagewise-local:ocr .
+```
+
+Keep `wheelhouse/` limited to the candidate wheel. The build context excludes the working tree and both images consume the same wheel. Use `docker image ls pagewise-local` to inspect image sizes. These tags are local.
+
+Set up a text-bearing `input.pdf` or a `scan.pdf` in the current directory. Prepare the cache with network access, then run extraction with networking disabled:
+
+```sh
+mkdir -p pagewise-models
+docker run --rm --network none --mount "type=bind,src=$PWD,dst=/input,readonly" pagewise-local:core extract /input/input.pdf --format json --pagewise
+docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,src=$PWD/pagewise-models,dst=/models" pagewise-local:ocr models prepare --language en --model-cache /models
+docker run --rm --network none --mount "type=bind,src=$PWD,dst=/input,readonly" --mount "type=bind,src=$PWD/pagewise-models,dst=/models,readonly" pagewise-local:ocr extract /input/scan.pdf --ocr always --language en --model-cache /models --format json
+```
+
+Use dedicated input directories for private jobs. For file exports, add a separate writable mount at `/output` and pass `--export-dir /output` and the desired export flag. On Linux, use a matching host UID and GID for writable mounts. With Docker Desktop, grant mount access to the files and use the same writable cache path for preparation. Containers use native PDF and CPU RapidOCR. Use package-manager installs for the other optional providers.

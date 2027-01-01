@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev20
+
+- Add installation previews, optional JSON profiles, and effective settings inspection.
+- Document local installation and add non-root core and CPU OCR container builds.
+
 ## 1.0.0.dev19
 
 - Discard Ollama OCR when the selected model digest changes across generation.

@@ -1,85 +1,36 @@
-# Configuration Reference
+# Configuration
 
-This guide covers the published `pagewise-pdf-extractor` v0.3.0 release. See the [document API](API.md) for the `pagewise-extract` development build.
+Use `ExtractOptions` for document extraction. Pass an explicit JSON profile with `--profile PATH`. Command-line flags and Python overrides take precedence over profile values. Built-in defaults fill omitted fields.
 
-`ExtractionConfig` controls provider routing, quality thresholds, fallback behavior, output isolation, and resume behavior.
-
-## Provider Selection
-
-```python
-ExtractionConfig(
-    text_provider="pymupdf",
-    ocr_provider="marker",
-    fallback_provider="ollama",
-)
+```json
+{
+  "ocr": "auto",
+  "language": "fr",
+  "pagewise": true
+}
 ```
 
-Currently supported providers:
-
-- `pymupdf`: embedded text extraction
-- `marker`: OCR/layout extraction
-- `ollama`: vision fallback OCR
-
-## Routing Controls
-
-- `force_ocr=True`: skip embedded text extraction and use OCR.
-- `force_fallback=True`: skip text and Marker, then use fallback OCR directly.
-- `fallback_enabled=False`: do not attempt fallback OCR after Marker failure.
-- `fail_fast=True`: stop processing after the first failed page.
-
-Default behavior is page-level resilience: failed pages are recorded while later pages continue.
-
-## Quality Thresholds
-
-- `min_text_chars`: minimum characters required to accept embedded text.
-- `min_ocr_chars`: minimum characters required to accept OCR output.
-- `validate_text_quality`: reject embedded text with corrupt glyph streams, abnormal PDF word spacing, or other structural quality failures.
-- `prefer_visual_tables`: route table-heavy pages to OCR/layout extraction even when embedded text exists.
-
-Provider attempts rejected by thresholds are recorded as `low_quality`.
-Text-provider attempt metadata includes `quality_score`, `quality_reasons`, and `quality_metrics`.
-
-## Marker Settings
-
-```python
-ExtractionConfig(
-    marker_model_cache_dir=Path("path/to/marker-model-cache"),
-    marker_render_dpi=350,
-    detect_two_up=True,
-)
+```sh
+pagewise-extract inspect --profile scan.json --ocr always --format json
+pagewise-extract doctor --profile scan.json
+pagewise-extract extract scan.pdf --profile scan.json --format json
 ```
 
-If unset, Marker uses its normal cache behavior. On a cold cache, Marker may download models during the first OCR run.
+`inspect` validates the settings and shows effective options. It substitutes status labels for configured cache paths and opaque provider settings. It never initializes the selected provider. `doctor` checks readiness for an explicitly selected route. An explicitly selected third-party provider may run its own availability check.
 
-Marker input is rendered into an image-only temporary PDF so a corrupt embedded text layer cannot influence OCR. Confidently detected two-up pages are split into left and right logical pages. The output remains one Markdown file per physical source page, with `## Logical Page N` sections and `logical_page` layout artifacts containing source PDF coordinates.
+## Setup plans and profiles
 
-## Ollama Settings
-
-```python
-ExtractionConfig(
-    fallback_provider="ollama",
-    ollama_model="deepseek-ocr",
-    ollama_endpoint=None,
-    ollama_prompt="<|grounding|>Convert the document to markdown.",
-    render_dpi=200,
-)
+```sh
+pagewise-extract setup --plan --source . --features ocr --route ocr --package-manager pip --language fr
+pagewise-extract setup --plan --source . --route ocr --profile-out scan.json --write-profile
 ```
 
-Set `ollama_endpoint` when using a non-default Ollama host. The package sets `OLLAMA_HOST` for the provider process when this is configured.
+The plan previews ordinary package-manager commands, distinguishes installation from explicit model preparation, and shows your first extraction command. The terminal wizard offers the same options. In automation, use `--plan --format json`. A profile is created only after the explicit write flag or terminal confirmation. To revise a profile, choose a new output path or edit your existing file.
 
-## Output and Resume
+## Durable PDF processing
 
-- `resume=True`: reuse compatible `progress.json`.
-- `separate_runs=True`: write under `<output_root>/<input_sha256>/<run_id>/`.
+`ExtractionConfig` and `pagewise-extract process` configure durable physical-page processing. Use `--text-provider pdfium --ocr-provider none --no-visual-tables` for native text and replace `none` with `rapidocr` to enable prepared local OCR. Select `--combined-markdown` to add a combined artifact.
 
-Resume only applies when source path, source hash, page count, extractor version, schema version, and config hash match.
+The legacy chain supports a licensed PyMuPDF installation, an explicitly selected Marker executable with prepared models, and opt-in Ollama fallback. Pagewise passes the model cache to the Marker process and uses already prepared assets. Ollama uses the configured origin, rejects credential-bearing URLs, and requires explicit authorization for nonloopback endpoints. See the [provider settings](PACKAGING.md) and [resume contract](API.md).
 
-## Environment Defaults
-
-`ExtractionConfig.from_env()` reads:
-
-- `MODEL_CACHE_DIR`
-- `OLLAMA_ENDPOINT`
-- `OLLAMA_MODEL`
-
-Prefer explicit config in applications. Environment variables are useful for CLI use.
+For the released `pagewise-pdf-extractor` settings and environment variables, see the [v0.3.0 configuration reference](https://github.com/ebmurha/pagewise-extractor/blob/v0.3.0/docs/CONFIGURATION.md).

@@ -54,6 +54,11 @@ _MODELS = {
 }
 
 
+def model_details(options: ExtractOptions) -> dict[str, int | str]:
+    """Describe the selected assets without reading the cache or contacting the model host."""
+    return {"bytes": sum(asset.size for asset in _MODELS[options.ocr_model]), "license": _MODEL_LICENSE}
+
+
 def _locations(options: ExtractOptions) -> tuple[tuple[Artifact, Path], ...]:
     if options.model_cache is None:
         try:

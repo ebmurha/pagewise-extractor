@@ -39,22 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     extraction = commands.add_parser("extract", help="Extract a document", allow_abbrev=False)
     extraction.add_argument("path", type=Path)
-    extraction.add_argument("--profile", type=Path, help="Read explicit defaults from a JSON options file")
-    extraction.add_argument("--provider", default=argparse.SUPPRESS, help="Provider ID")
-    extraction.add_argument("--capability", dest="capabilities", action="append", default=argparse.SUPPRESS,
-                            help="Requested capability; repeat to request several")
-    extraction.add_argument("--source-type", default=argparse.SUPPRESS, help="Input MIME type")
-    extraction.add_argument("--ocr", choices=("never", "auto", "always"), default=argparse.SUPPRESS)
-    _model_arguments(extraction)
-    extraction.add_argument("--render-dpi", type=int, default=argparse.SUPPRESS)
-    extraction.add_argument("--max-image-pixels", type=int, default=argparse.SUPPRESS)
-    extraction.add_argument("--ocr-timeout", type=float, default=argparse.SUPPRESS)
-    extraction.add_argument("--min-ocr-confidence", type=float, default=argparse.SUPPRESS)
-    extraction.add_argument("--split", choices=("none", "auto", "manual"), default=argparse.SUPPRESS)
-    extraction.add_argument("--rotation-degrees", type=int, default=argparse.SUPPRESS)
-    extraction.add_argument("--pagewise", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
+    _extraction_arguments(extraction)
     extraction.add_argument("--format", choices=("text", "json", "markdown"), default="text")
-    _image_arguments(extraction, "--image-kind")
     _export_arguments(extraction)
     extraction.add_argument("--export-markdown", action="store_true")
     extraction.add_argument("--export-pages", action="store_true")
@@ -70,14 +56,38 @@ def build_parser() -> argparse.ArgumentParser:
     add_processing_arguments(processing)
     processing.add_argument("--format", choices=("text", "json"), default="text")
     doctor = commands.add_parser("doctor", help="Show native and local OCR readiness", allow_abbrev=False)
-    doctor.add_argument("--profile", type=Path)
-    doctor.add_argument("--provider", default=argparse.SUPPRESS)
-    doctor.add_argument("--capability", dest="capabilities", action="append", default=argparse.SUPPRESS)
-    _model_arguments(doctor)
+    _extraction_arguments(doctor)
+    inspect = commands.add_parser("inspect", help="Show effective extraction settings", allow_abbrev=False)
+    _extraction_arguments(inspect)
+    inspect.add_argument("--format", choices=("text", "json"), default="text")
+    from .onboarding import add_setup_arguments
+
+    setup = commands.add_parser("setup", help="Preview installation and setup", allow_abbrev=False)
+    add_setup_arguments(setup)
+    _model_arguments(setup)
     models = commands.add_parser("models", help="Manage prepared OCR models", allow_abbrev=False)
     model_commands = models.add_subparsers(dest="model_command", required=True)
-    _model_arguments(model_commands.add_parser("prepare", help="Download and verify selected models", allow_abbrev=False))
+    prepare = model_commands.add_parser("prepare", help="Download and verify selected models", allow_abbrev=False)
+    prepare.add_argument("--profile", type=Path)
+    _model_arguments(prepare)
     return parser
+
+
+def _extraction_arguments(parser):
+    parser.add_argument("--profile", type=Path, help="Read explicit defaults from a JSON options file")
+    parser.add_argument("--provider", default=argparse.SUPPRESS, help="Provider ID")
+    parser.add_argument("--capability", dest="capabilities", action="append", default=argparse.SUPPRESS,
+                        help="Requested capability; repeat to request several")
+    parser.add_argument("--source-type", default=argparse.SUPPRESS, help="Input MIME type")
+    parser.add_argument("--ocr", choices=("never", "auto", "always"), default=argparse.SUPPRESS)
+    _model_arguments(parser)
+    for name in ("render-dpi", "max-image-pixels", "rotation-degrees"):
+        parser.add_argument(f"--{name}", type=int, default=argparse.SUPPRESS)
+    for name in ("ocr-timeout", "min-ocr-confidence"):
+        parser.add_argument(f"--{name}", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--split", choices=("none", "auto", "manual"), default=argparse.SUPPRESS)
+    parser.add_argument("--pagewise", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
+    _image_arguments(parser, "--image-kind")
 
 
 def _image_arguments(parser, kind_flag):
@@ -104,7 +114,7 @@ def _model_arguments(parser: argparse.ArgumentParser) -> None:
 def _json_requested(argv: list[str]) -> bool:
     if argv and argv[0] == "images":
         return True
-    if not argv or argv[0] not in ("extract", "process"):
+    if not argv or argv[0] not in ("extract", "process", "inspect", "setup"):
         return False
     output_format = "text"
     for index, token in enumerate(argv[1:], start=1):
@@ -190,35 +200,26 @@ def _quiet_provider_output():
                 os.dup2(saved.fileno(), 1, inheritable=inheritable)
 
 
-def _doctor(options: ExtractOptions) -> int:
-    from .providers.ocr_models import prepared_paths
-    from .providers.rapidocr import check_runtime, runtime_versions
-
+def _doctor(options: ExtractOptions, *, selected: bool) -> int:
     inventory = provider_inventory()
     for name, status in inventory.items():
         print(f"{name}: {status}")
-    if options.provider == "docling":
+    if selected:
+        from .preprocessing import require_preprocessing
+
+        if options.preprocessing is not None:
+            require_preprocessing()
         resolve_provider(options, None)
-        print("docling: CPU runtime and selected local model files are ready")
+        print(f"{options.provider}: ready for the selected settings")
         return 0
+    from .providers.rapidocr import runtime_versions
+
     try:
         rapidocr, runtime = runtime_versions()
     except DependencyMissingError as exc:
         print(f"rapidocr: OCR dependencies unavailable. {exc}")
     else:
-        print(f"rapidocr: installed version {rapidocr}, ONNX Runtime {runtime}")
-        try:
-            check_runtime(options)
-        except DependencyMissingError as exc:
-            print(f"rapidocr: CPU runtime unavailable. {exc}")
-        else:
-            print("rapidocr: CPU runtime importable")
-        try:
-            prepared_paths(options)
-        except DependencyMissingError as exc:
-            print(f"rapidocr: {exc}")
-        else:
-            print(f"rapidocr: {options.ocr_model} prepared for {options.language}")
+        print(f"rapidocr: installed version {rapidocr}, ONNX Runtime {runtime}; use --ocr auto to check readiness")
     return 0 if inventory["pdfium"].startswith("available") else 4
 
 
@@ -229,7 +230,25 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parser.parse_args(argv)
         if args.command == "doctor":
-            return _doctor(_options(args))
+            selected = args.profile is not None or any(name not in ("command", "profile", "inline_images")
+                                                       for name in vars(args))
+            options = _options(args)
+            if args.profile is None and not hasattr(args, "ocr") and any(
+                hasattr(args, name) for name in ("ocr_provider", "ocr_model", "language", "model_cache")
+            ):
+                from dataclasses import replace
+
+                options = replace(options, ocr="auto")
+                options.validate()
+            return _doctor(options, selected=selected)
+        if args.command == "setup":
+            from .onboarding import run_setup
+
+            return run_setup(args)
+        if args.command == "inspect":
+            from .onboarding import inspect_options
+
+            return inspect_options(_options(args), json_mode)
         if args.command == "models":
             from .providers.ocr_models import prepare_models
             from .providers.rapidocr import check_runtime

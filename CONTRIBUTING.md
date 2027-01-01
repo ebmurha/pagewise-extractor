@@ -1,6 +1,6 @@
 # Contributing to Pagewise Extract
 
-Install the project and run the unit tests from your checkout.
+Open a [GitHub issue](https://github.com/ebmurha/pagewise-extractor/issues) for reproducible bugs or feature requests. Include the version, platform, selected capability and a small synthetic input. Use the [security reporting route](SECURITY.md) for vulnerabilities.
 
 ```sh
 python -m pip install -e .
@@ -8,8 +8,8 @@ python -m unittest discover -s tests
 pagewise-extract --help
 ```
 
-The optional compatibility tests for the published PDF-to-Markdown behavior use PyMuPDF and NumPy. Use an isolated environment when installing these test dependencies.
+Use an isolated environment for optional dependencies and synthetic fixtures for extraction tests. For package or CLI changes, also test the [installed wheel](docs/PACKAGING.md) outside the checkout.
 
-Code lives in `src/pagewise_extract/`, providers under `src/pagewise_extract/providers/`, and public tests under `tests/`. Use synthetic fixtures for extraction tests.
+Code lives in `src/pagewise_extract/` and tests in `tests/`. Use the [provider contract](docs/API.md) to contribute a compatible adapter or publish it independently. Keep applicable upstream attribution and terms for contributions of third-party code, assets or models.
 
-Changes to distribution metadata or the console entry point should also be verified from an installed wheel outside the checkout. See the [packaging guide](docs/PACKAGING.md).
+For collaboration, provider integrations or research inquiries, contact [admin@riseos.work](mailto:admin@riseos.work).

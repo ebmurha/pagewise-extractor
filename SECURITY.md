@@ -1,32 +1,7 @@
-# Security Policy
+# Security policy
 
-This package may process sensitive legal, regulatory, or client PDFs.
+The published release is `pagewise-pdf-extractor` v0.3.0. This repository also builds the `pagewise-extract` development candidate.
 
-## Supported Versions
+Report a vulnerability privately to [admin@riseos.work](mailto:admin@riseos.work). Include the version, operating system, affected capability, and steps using a small synthetic input. Keep private documents, document text, credentials and private service origins out of the report and public issues.
 
-The current published release is `v0.3.0` of `pagewise-pdf-extractor`. This checkout also contains the `pagewise-extract` development build.
-
-## Reporting Issues
-
-Open a private report with the maintainers if possible. If private reporting is unavailable, open a GitHub issue without attaching sensitive PDFs or full document text.
-
-Include:
-
-- package version
-- operating system
-- provider configuration
-- environment validation output
-- minimal reproduction steps
-
-Do not include:
-
-- full source documents
-- full page OCR output
-- secrets, tokens, or private endpoints
-
-## Data Handling Expectations
-
-- Local providers are the default.
-- Remote services must be explicitly configured by the caller/operator.
-- Logs should not contain full page content.
-- Error snippets should remain bounded.
+Native extraction and prepared local OCR can run offline. Use only trusted provider adapters and explicitly configured service origins. See the [environment guide](docs/ENVIRONMENT.md) for provider and model boundaries.

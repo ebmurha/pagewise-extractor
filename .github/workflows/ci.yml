@@ -38,6 +38,7 @@ jobs:
           pagewise-extract doctor
           python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_document.py
           python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_ocr.py
+          python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_onboarding.py
 
   compatibility:
     runs-on: ubuntu-latest
