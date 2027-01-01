@@ -141,6 +141,8 @@ class MarkerTests(unittest.TestCase):
         packages = installation / ("Lib/site-packages" if os.name == "nt" else "lib/python3.12/site-packages")
         binary.parent.mkdir(parents=True)
         binary.touch(mode=0o700)
+        if os.name == "nt":
+            binary.with_name("python.exe").touch()
         for name, version in profile.packages.items():
             metadata = packages / f"{name.replace('-', '_')}-{version}.dist-info"
             metadata.mkdir(parents=True)
@@ -236,6 +238,7 @@ class MarkerTests(unittest.TestCase):
             "import os,sys; from pathlib import Path;"
             "assert 'PAGEWISE_FAKE_SECRET' not in os.environ;"
             "assert os.environ['HF_HUB_OFFLINE']=='1';"
+            "assert Path(os.environ['TORCHINDUCTOR_CACHE_DIR']).parent==Path.cwd();"
             "assert (Path.cwd()/'prepared-page.pdf').is_file();"
             "print('private console transcript', file=sys.stderr);"
             "p=Path(sys.argv[1])/'prepared-page'; p.mkdir(parents=True);"
@@ -251,7 +254,11 @@ class MarkerTests(unittest.TestCase):
 
             def controlled(argv, payload, **settings):
                 work.append(settings["cwd"])
-                self.assertEqual(Path(argv[0]), config.marker_executable)
+                if os.name == "nt":
+                    self.assertEqual(Path(argv[0]), config.marker_executable.with_name("python.exe"))
+                    self.assertEqual(argv[1:3], ("-I", "-c"))
+                else:
+                    self.assertEqual(Path(argv[0]), config.marker_executable)
                 self.assertIn("--disable_multiprocessing", argv)
                 self.assertIn("--disable_image_extraction", argv)
                 output = argv[argv.index("--output_dir") + 1]

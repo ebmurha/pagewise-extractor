@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev16
+
+- Run the Marker OCR worker directly on Windows and isolate its Torch cache.
+
 ## 1.0.0.dev15
 
 - Bundle Marker runtime compatibility details as data so compatible upgrades need no adapter change.

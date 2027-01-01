@@ -53,6 +53,15 @@ class MarkerRuntime:
     executable: Path
     cache: Path
     font: Path
+    python: Path | None = None
+
+    def command(self) -> tuple[str, ...]:
+        if self.python is None:
+            return (str(self.executable),)
+        # The Windows console script launches a second process. Start the
+        # same entry point directly so the bounded runner owns the OCR worker.
+        return (str(self.python), "-I", "-c",
+                "from marker.scripts.convert_single import convert_single_cli; convert_single_cli()")
 
 
 def _runtime(config: ExtractionConfig) -> MarkerRuntime:
@@ -66,9 +75,15 @@ def _runtime(config: ExtractionConfig) -> MarkerRuntime:
     try:
         executable = Path(config.marker_executable).absolute()
         installation = executable.parent.parent
+        python = None
         if os.name == "nt":
             packages = [installation / "Lib" / "site-packages"]
             expected = "marker_single.exe"
+            python = executable.with_name("python.exe")
+            if not python.is_file():
+                python = installation / "python.exe"
+            if not python.is_file():
+                raise OSError
         else:
             packages = list((installation / "lib").glob("python3.*/site-packages"))
             expected = "marker_single"
@@ -106,7 +121,7 @@ def _runtime(config: ExtractionConfig) -> MarkerRuntime:
             raise OSError
     except (OSError, ProgressError, RuntimeError, TypeError, ValueError, KeyError):
         raise ProviderError("The selected Marker installation needs its existing model files and render font.") from None
-    return MarkerRuntime(executable, cache, font)
+    return MarkerRuntime(executable, cache, font, python)
 
 
 def _child_env(runtime: MarkerRuntime, temporary: Path) -> dict[str, str]:
@@ -118,7 +133,7 @@ def _child_env(runtime: MarkerRuntime, temporary: Path) -> dict[str, str]:
     )})
     env["PYTHONNOUSERSITE"] = "1"
     env.update({
-        key: value.format(cache=runtime.cache, font=runtime.font, font_dir=runtime.font.parent)
+        key: value.format(cache=runtime.cache, font=runtime.font, font_dir=runtime.font.parent, temporary=temporary)
         for key, value in marker_profile().environment.items()
     })
     return env
@@ -153,7 +168,7 @@ class MarkerOCRExtractor(PageExtractor):
                 prepared_pdf=prepared.pdf_path, output_dir=output, page_separator=PAGE_BREAK,
             ) for argument in profile.arguments)
             run_bounded(
-                (str(runtime.executable), *arguments), b"",
+                (*runtime.command(), *arguments), b"",
                 timeout=config.marker_timeout_seconds, stdout_limit=_PIPE_LIMIT, stderr_limit=_PIPE_LIMIT,
                 cwd=temporary, env=_child_env(runtime, temporary), isolate=True,
             )

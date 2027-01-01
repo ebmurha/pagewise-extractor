@@ -22,6 +22,12 @@
     "RECOGNITION_FONT_DL_BASE": "file:///pagewise-offline",
     "HF_HUB_OFFLINE": "1",
     "TRANSFORMERS_OFFLINE": "1",
+    "TORCHINDUCTOR_CACHE_DIR": "{temporary}/torchinductor",
+    "DETECTOR_BATCH_SIZE": "1",
+    "LAYOUT_BATCH_SIZE": "1",
+    "RECOGNITION_BATCH_SIZE": "1",
+    "TABLE_REC_BATCH_SIZE": "1",
+    "OCR_ERROR_BATCH_SIZE": "1",
     "TORCH_DEVICE": "cpu"
   },
   "cache_revisions": [
