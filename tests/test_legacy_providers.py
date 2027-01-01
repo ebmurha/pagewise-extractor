@@ -59,7 +59,15 @@ class TestServer(BaseHTTPRequestHandler):
                 return
             if mode == "slow":
                 time.sleep(1.2)
-            value = {"model": MODEL, "response": "<|ref|>text<|/ref|>\nAccepted synthetic vision text.",
+            text = "<|ref|>text<|/ref|><|det|>[[10,20,30,40]]<|/det|>\nAccepted synthetic vision text."
+            if mode == "retag_during_generation":
+                server.digest = "b" * 64
+                text = "Output from the replacement model."
+            elif mode == "unclosed_reference":
+                text = "<|ref|>Long metadata label with no recovered document text"
+            elif mode == "unclosed_detection":
+                text = "<|det|>[[10,20,30,40]] followed by a long metadata label"
+            value = {"model": MODEL, "response": text,
                      "done": mode != "incomplete", "done_reason": "stop", "thinking": "ignore this"}
         else:
             self.send_error(400)
@@ -121,9 +129,13 @@ class OllamaTests(unittest.TestCase):
         self.assertTrue(base64.b64decode(payload["images"][0]).startswith(b"\x89PNG\r\n"))
         self.assertIs(payload["stream"], False)
         self.assertEqual(payload["model"], MODEL)
-        self.assertNotIn("ignore this", result.pages[0].output_file.read_text(encoding="utf-8"))
+        markdown = result.pages[0].output_file.read_text(encoding="utf-8")
+        self.assertIn("Accepted synthetic vision text.", markdown)
+        self.assertNotIn("10,20,30,40", markdown)
+        self.assertNotIn("ignore this", markdown)
         success = result.pages[0].output_file.stat().st_mtime_ns
         checkpoint = result.progress_path.read_bytes()
+        page_files = {page.output_file: page.output_file.read_bytes() for page in result.pages}
         self.server.mode = "ok"
         self.server.digest = "b" * 64
         with self.assertRaisesRegex(ProgressError, "model changed"):
@@ -131,9 +143,18 @@ class OllamaTests(unittest.TestCase):
         self.assertEqual(self.server.generations, 3)
         self.assertEqual(result.progress_path.read_bytes(), checkpoint)
         self.server.digest = DIGEST
+        self.server.mode = "retag_during_generation"
+        with self.assertRaisesRegex(ProgressError, "model changed during generation"):
+            process_pdf(self.source, self.root / "out", config=self.config)
+        self.assertEqual(self.server.generations, 4)
+        self.assertEqual(self.server.calls[-1][0], "/api/tags")
+        self.assertEqual(result.progress_path.read_bytes(), checkpoint)
+        self.assertEqual({path: path.read_bytes() for path in page_files}, page_files)
+        self.server.mode = "ok"
+        self.server.digest = DIGEST
         resumed = process_pdf(self.source, self.root / "out", config=self.config)
         self.assertEqual(resumed.status, "ok")
-        self.assertEqual(self.server.generations, 4)
+        self.assertEqual(self.server.generations, 5)
         self.assertEqual(result.pages[0].output_file.stat().st_mtime_ns, success)
         before = len(self.server.calls)
         process_pdf(self.source, self.root / "out", config=self.config)
@@ -145,6 +166,7 @@ class OllamaTests(unittest.TestCase):
             ("missing", "model_unavailable", 0), ("remote", "model_not_local", 0),
             ("not_vision", "model_not_vision", 0), ("delete_at_generation", "model_unavailable", 1),
             ("redirect", "http_failed", 1), ("incomplete", "invalid_generation", 1), ("slow", "timeout", 1),
+            ("unclosed_reference", "invalid_generation", 1), ("unclosed_detection", "invalid_generation", 1),
         ):
             with self.subTest(mode=mode):
                 self.server.mode = mode
@@ -153,6 +175,7 @@ class OllamaTests(unittest.TestCase):
                 self.assertEqual(result.failed_pages, [1])
                 self.assertEqual(result.pages[0].attempts[-1].reasons, [reason])
                 self.assertEqual(self.server.generations - before, generated)
+                self.assertNotIn("metadata label", result.pages[0].output_file.read_text(encoding="utf-8"))
         self.assertNotIn("/api/pull", {path for path, _ in self.server.calls})
         with self.assertRaises(ProviderError) as caught:
             _request(self.config.ollama_origin(), "/api/tags", time.monotonic() + 2, 10)

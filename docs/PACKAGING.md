@@ -1,6 +1,6 @@
 # Packaging
 
-The development distribution is `pagewise-extract` at `1.0.0.dev18`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
+The development distribution is `pagewise-extract` at `1.0.0.dev19`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
 
 Build a local wheel from the repository root.
 
@@ -12,11 +12,11 @@ python -m build --wheel
 In an isolated environment outside the checkout, install the wheel and check the command. Replace the example wheel path with your local artifact path.
 
 ```sh
-python -m pip install path/to/pagewise_extract-1.0.0.dev18-py3-none-any.whl
+python -m pip install path/to/pagewise_extract-1.0.0.dev19-py3-none-any.whl
 pagewise-extract doctor
 ```
 
-Install `"path/to/pagewise_extract-1.0.0.dev18-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
+Install `"path/to/pagewise_extract-1.0.0.dev19-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
 
 Install the `preprocessing` extra for raster preparation with Pillow and NumPy. Install both extras as `[ocr,preprocessing]` to combine raster preparation with Pagewise OCR.
 
@@ -36,11 +36,11 @@ pagewise-extract process scanned.pdf --text-provider pdfium --ocr-provider none 
 
 The default endpoint is `http://127.0.0.1:11434`. Set `--ollama-endpoint` and `--ollama-allow-remote` to use a trusted remote HTTPS origin. For temporary testing with synthetic input on a private IPv4 LAN, add `--ollama-allow-insecure-lan` to explicitly allow plaintext HTTP. Plaintext LAN traffic has no transport encryption or server authentication. Credential-bearing URLs, redirects and proxy settings are excluded from the transport.
 
-Set `--ollama-timeout-seconds` for the per-page budget. Successful and known failed attempts retain the server version and installed model digest. If the digest changes, start a separate run before requesting more vision work.
+Set `--ollama-timeout-seconds` for the per-page budget. Pagewise compares the installed model digest before and after generation and discards the response if it detects a change. Ollama generation selects a model by name, so keep the tag stable for the duration of the run. If its digest changes, start a separate run before requesting more vision work.
 
 ### Docling CPU layout
 
-Install the optional `docling` extra with CPU PyTorch wheels. For example, use `uv pip install --torch-backend cpu "path/to/pagewise_extract-1.0.0.dev18-py3-none-any.whl[docling]"` in a dedicated environment.
+Install the optional `docling` extra with CPU PyTorch wheels. For example, use `uv pip install --torch-backend cpu "path/to/pagewise_extract-1.0.0.dev19-py3-none-any.whl[docling]"` in a dedicated environment.
 
 Prepare these files in a local directory and pass that directory as `provider_config.artifacts_path`. Pagewise verifies the files against the listed revisions before conversion.
 

@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev19
+
+- Discard Ollama OCR when the selected model digest changes across generation.
+- Reject malformed DeepSeek grounding markers before accepting OCR text.
+
 ## 1.0.0.dev18
 
 - Use caller-managed PyMuPDF for optional native text extraction.

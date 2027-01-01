@@ -6,7 +6,7 @@ This package is versioned so applications can depend on a specific, reproducible
 
 The current documented release is `v0.3.0`.
 
-`0.3.0` is published as `pagewise-pdf-extractor`. The current checkout builds `pagewise-extract` at `1.0.0.dev18` as a local development wheel. See the [packaging guide](PACKAGING.md).
+`0.3.0` is published as `pagewise-pdf-extractor`. The current checkout builds `pagewise-extract` at `1.0.0.dev19` as a local development wheel. See the [packaging guide](PACKAGING.md).
 
 ## Version Numbers
 

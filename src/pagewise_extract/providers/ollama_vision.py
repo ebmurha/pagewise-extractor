@@ -23,7 +23,9 @@ from .base import PageExtractor, markdown_layout_artifacts, text_quality_status
 from .pdfium import _PDFIUM_LOCK, open_pdf, render_raster
 
 DEEPSEEK_TAG_RE = re.compile(r"<\|/?(?:ref|det)\|>")
-DEEPSEEK_DET_BLOCK_RE = re.compile(r"<\|det\|>\[\[[^\]]+\]\]<\|/det\|>")
+DEEPSEEK_METADATA_RE = re.compile(
+    r"<\|ref\|>[^<]*<\|/ref\|>|<\|det\|>\[\[[^<\]]+\]\]<\|/det\|>"
+)
 DEEPSEEK_LABEL_LINES = {
     "text", "title", "section_header", "sub_title", "caption", "footnote", "formula", "list_item", "table",
 }
@@ -93,10 +95,16 @@ class OllamaVisionExtractor(PageExtractor):
         if (result.get("done") is not True or result.get("done_reason") != "stop"
                 or result.get("model") != model or not isinstance(result.get("response"), str) or _is_remote(result)):
             raise OllamaFailure("invalid_generation")
-        raw_text = result["response"]
-        if "<|det|>" in DEEPSEEK_DET_BLOCK_RE.sub("", raw_text):
-            raise OllamaFailure("invalid_generation")
-        text = _normalize_ollama_output(raw_text)
+        # Ollama's generation response identifies a tag, so check its
+        # installed digest again before treating the response as usable.
+        try:
+            generated_digest = _listed_model_digest(origin, model, deadline)
+        except OllamaFailure:
+            self.provenance = {}
+            raise
+        if generated_digest != digest:
+            raise OllamaModelChanged("The installed Ollama model changed during generation. Use a separate run.")
+        text = _normalize_ollama_output(result["response"])
         status = text_quality_status(
             text, config.min_ocr_chars, ok_status="ollama_ok", empty_status="ollama_empty",
             low_status="ollama_low_quality",
@@ -127,6 +135,15 @@ def _model_identity(origin, model, deadline):
     match = _SERVER_VERSION.fullmatch(version) if isinstance(version, str) else None
     if match is None or tuple(map(int, match.groups())) < (0, 13, 0):
         raise OllamaFailure("unsupported_server")
+    digest = _listed_model_digest(origin, model, deadline)
+    show = _request(origin, "/api/show", deadline, _METADATA_BYTES, {"model": model})
+    capabilities = show.get("capabilities")
+    if _is_remote(show) or not isinstance(capabilities, list) or "vision" not in capabilities:
+        raise OllamaFailure("model_not_vision")
+    return version, digest
+
+
+def _listed_model_digest(origin, model, deadline):
     entries = _request(origin, "/api/tags", deadline, _METADATA_BYTES).get("models")
     if not isinstance(entries, list):
         raise OllamaFailure("invalid_model_listing")
@@ -138,11 +155,7 @@ def _model_identity(origin, model, deadline):
     if (_is_remote(entry) or not isinstance(digest, str) or not _MODEL_DIGEST.fullmatch(digest)
             or type(entry.get("size")) is not int or entry["size"] <= 0):
         raise OllamaFailure("model_not_local")
-    show = _request(origin, "/api/show", deadline, _METADATA_BYTES, {"model": model})
-    capabilities = show.get("capabilities")
-    if _is_remote(show) or not isinstance(capabilities, list) or "vision" not in capabilities:
-        raise OllamaFailure("model_not_vision")
-    return version, digest
+    return digest
 
 
 def _request(origin, path, deadline, limit, data=None):
@@ -220,8 +233,9 @@ def _request(origin, path, deadline, limit, data=None):
 
 def _normalize_ollama_output(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
-    text = DEEPSEEK_DET_BLOCK_RE.sub("", text)
-    text = DEEPSEEK_TAG_RE.sub("", text)
+    text = DEEPSEEK_METADATA_RE.sub("", text)
+    if DEEPSEEK_TAG_RE.search(text):
+        raise OllamaFailure("invalid_generation")
     text = re.sub(r"\n{3,}", "\n\n", text)
     cleaned_lines = []
     for raw_line in text.splitlines():

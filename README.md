@@ -4,7 +4,7 @@ Pagewise Extract is a Python library and CLI for extracting native PDF text in m
 
 ## Development installation
 
-The `pagewise-extract` distribution is available for local development as `1.0.0.dev18`. Install it from your checkout.
+The `pagewise-extract` distribution is available for local development as `1.0.0.dev19`. Install it from your checkout.
 
 ```sh
 python -m pip install -e .
