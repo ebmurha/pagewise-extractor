@@ -2,7 +2,7 @@
 
 > Modular Python library and CLI for native PDF extraction, optional local OCR, image preparation and extraction, layout/table providers, traceable document results and durable PDF recovery.
 
-Distribution and CLI: `pagewise-extract`. Python import: `pagewise_extract`. Base dependency: PDFium. Extras: `ocr`, `preprocessing`, `images`, `docling`, `vision`. Install only the capabilities required. The API and JSON schema are the integration surfaces. For native PDFs, start with the base; select OCR or a layout provider explicitly when needed. Inspect statuses and page references; never infer missing content or silently treat partial extraction as complete.
+Distribution and CLI: `pagewise-extract`. Python import: `pagewise_extract`. The base package requires Python 3.10+ and PDFium. Extras require Python 3.11+: `ocr`, `preprocessing`, `images`, `docling`, `vision`. Install only the capabilities required. The API and JSON schema are the integration surfaces. For native PDFs, start with the base; select OCR or a layout provider explicitly when needed. Inspect statuses and page references; never infer missing content or silently treat partial extraction as complete.
 
 ## Documentation
 

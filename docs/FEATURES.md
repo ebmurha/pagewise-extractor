@@ -6,7 +6,7 @@ Choose Pagewise Extract for consistent, quality-aware and traceable extraction a
 
 ## Core: included in every installation
 
-Install `pagewise-extract`. Its only direct runtime dependency is PDFium.
+Install `pagewise-extract`. Its only direct runtime dependency is PDFium. The base package supports Python 3.10 or newer.
 
 | Capability | What you get |
 | --- | --- |
@@ -19,6 +19,8 @@ Install `pagewise-extract`. Its only direct runtime dependency is PDFium.
 | Provider interoperability | Register compatible Python/command adapters and normalize existing results without re-extraction. |
 
 ## Add only what you need
+
+These extras require Python 3.11 or newer.
 
 | Extra | Adds | When to choose it |
 | --- | --- | --- |

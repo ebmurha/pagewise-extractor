@@ -11,7 +11,7 @@ from contextlib import closing
 from dataclasses import asdict
 from struct import unpack
 
-from .config import MAX_IMAGE_INLINE_BYTES, ExtractOptions, ImageOptions, boxes_overlap
+from .config import MAX_IMAGE_INLINE_BYTES, ExtractOptions, ImageOptions, _require_extra_python, boxes_overlap
 from .exceptions import ConfigurationError, DependencyMissingError, InvalidInputError, ProviderError
 from .jpeg import jpeg_size
 from .models import Diagnostic, ImageArtifact, ImageResult, RegionGeometry
@@ -39,6 +39,7 @@ _IMAGE_CODES = {
 
 def require_pillow(options: ImageOptions) -> None:
     if options.decode_embedded or set(options.kinds) & {"rendered", "cropped"}:
+        _require_extra_python("images")
         try:
             from PIL import Image  # noqa: F401
         except (ImportError, OSError):

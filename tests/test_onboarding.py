@@ -115,6 +115,31 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(check.call_args.args[0].provider, "rapidocr")
         self.assertIn("rapidocr: ready for the selected settings", out.getvalue())
 
+    def test_python_floor_for_selected_extras(self):
+        from pagewise_extract import ImageOptions
+        from pagewise_extract.images import require_pillow
+        from pagewise_extract.preprocessing import require_preprocessing
+
+        with patch("pagewise_extract.config.sys", SimpleNamespace(version_info=(3, 10))):
+            code, out, _ = self.call("doctor", "--source-type", "application/pdf", "--ocr", "never")
+            self.assertEqual(code, 0)
+            self.assertIn("pdfium: ready", out.getvalue())
+
+            for args in (("--ocr", "always"), ("--provider", "docling")):
+                with self.subTest(args=args):
+                    code, out, err = self.call("doctor", *args)
+                    self.assertEqual(code, 4)
+                    self.assertIn("requires Python 3.11 or newer", err.getvalue())
+                    self.assertNotIn("ready for the selected settings", out.getvalue())
+
+            require_pillow(ImageOptions())
+            with self.assertRaisesRegex(DependencyMissingError, r"\[images\] requires Python 3\.11"):
+                require_pillow(ImageOptions(kinds=("rendered",)))
+            with self.assertRaisesRegex(DependencyMissingError, r"\[preprocessing\] requires Python 3\.11"):
+                require_preprocessing()
+            plan = self.plan("--features", "ocr")
+            self.assertIn("These extras require Python 3.11 or newer.", plan["notes"])
+
     def test_interactive_cancel_and_noninteractive_error(self):
         code, out, _ = self.call("setup", "--format", "json")
         self.assertEqual(code, 2)

@@ -10,7 +10,7 @@ Use a [local wheel or checkout](PACKAGING.md) to evaluate a candidate. Once 1.0.
 python -m pip install "pagewise-extract==1.0.0"
 ```
 
-For local OCR, install `"pagewise-extract[ocr]==1.0.0"` and use the existing compatible prepared cache or [prepare models explicitly](../README.md#local-ocr). The core package reads PDF text without downloading model data. Use an environment lockfile to reproduce dependencies as well as the Pagewise version.
+For local OCR, use Python 3.11 or newer and install `"pagewise-extract[ocr]==1.0.0"` and use the existing compatible prepared cache or [prepare models explicitly](../README.md#local-ocr). The core package reads PDF text without downloading model data. Use an environment lockfile to reproduce dependencies as well as the Pagewise version.
 
 ## Upgrade and rollback
 

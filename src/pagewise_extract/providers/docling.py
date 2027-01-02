@@ -12,6 +12,7 @@ from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from ..config import _require_extra_python
 from ..exceptions import ConfigurationError, DependencyMissingError, InvalidInputError, ProviderError
 from ..models import ProviderCapability
 from .base import CONTRACT_VERSION, PDF_MIME_TYPE, has_pdf_header
@@ -95,6 +96,7 @@ class DoclingProvider:
 
     def validate(self, options):
         _check_capabilities(options.capabilities)
+        _require_extra_python("docling")
         try:
             installed = version("docling-slim")
         except PackageNotFoundError:
@@ -173,6 +175,7 @@ def normalize_docling(
     pagewise: bool = False, max_pdf_pages: int = 1000,
 ):
     """Normalize a supplied Docling result without opening a PDF or loading a converter."""
+    _require_extra_python("docling")
     from ..config import ExtractOptions
     from ..document import normalize_result
     from ._docling_result import map_docling

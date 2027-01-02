@@ -12,8 +12,8 @@ from importlib.metadata import distributions
 from importlib.resources import files
 from pathlib import Path
 
-from ..config import ExtractionConfig
-from ..exceptions import ConfigurationError, ProgressError, ProviderError
+from ..config import ExtractionConfig, _require_extra_python
+from ..exceptions import ConfigurationError, DependencyMissingError, ProgressError, ProviderError
 from ..models import ProviderCapability, ProviderResult
 from ..preprocessing import prepare_page_for_ocr
 from ..progress import read_output
@@ -207,8 +207,9 @@ class MarkerOCRExtractor(PageExtractor):
 
     def validate(self, config: ExtractionConfig) -> ProviderCapability:
         try:
+            _require_extra_python("preprocessing")
             _runtime(config)
-        except (ConfigurationError, ProviderError) as exc:
+        except (ConfigurationError, DependencyMissingError, ProviderError) as exc:
             return ProviderCapability(
                 self.name, False, fatal=[str(exc)] if config.force_ocr else [],
                 degraded=[] if config.force_ocr else [str(exc)],

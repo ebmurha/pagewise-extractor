@@ -43,7 +43,7 @@
 
 ## Quick start
 
-Use Python 3.10 or newer. From the root of this checkout, install Pagewise in your environment. Place a text-bearing PDF named `input.pdf` in the working directory.
+The base package supports Python 3.10 or newer. Optional extras require Python 3.11 or newer. From the root of this checkout, install Pagewise in your environment. Place a text-bearing PDF named `input.pdf` in the working directory.
 
 ```sh
 python -m pip install .

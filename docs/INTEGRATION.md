@@ -4,6 +4,8 @@ Pagewise Extract is a Python library and CLI for PDFs and supported images. It i
 
 ## Select the smallest suitable route
 
+Use Python 3.10 or newer for the base package and Python 3.11 or newer for optional extras.
+
 | Need | Install or select | Interface |
 | --- | --- | --- |
 | Native PDF text, page references, Markdown | Base package | `extract` |

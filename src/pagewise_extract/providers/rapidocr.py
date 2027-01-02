@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import sys
 import threading
 import time
 from collections import OrderedDict
@@ -12,14 +11,14 @@ from importlib.metadata import PackageNotFoundError, version
 from numbers import Real
 from pathlib import Path
 
-from ..config import ExtractOptions
+from ..config import ExtractOptions, _require_extra_python
 from ..exceptions import ConfigurationError, DependencyMissingError, InvalidInputError, ProviderError
 from ..models import Diagnostic, ProviderAttempt, ProviderCapability, ProviderResult, RegionOutcome
 from ..quality import assess_embedded_text
 from .base import CONTRACT_VERSION, OCR_IMAGE_TYPES, ProviderRequest
 from .ocr_models import RAPIDOCR_VERSION, prepared_paths
 
-_RUNTIME_VERSION = "1.23.2" if sys.version_info < (3, 11) else "1.32.0"
+_RUNTIME_VERSION = "1.32.0"
 _SESSIONS: OrderedDict[tuple, object] = OrderedDict()
 # Serializing inference also bounds concurrent engine creation and eviction.
 _SESSION_LOCK = threading.Lock()
@@ -34,6 +33,7 @@ _MIME_FORMAT = {"image/jpeg": "JPEG", "image/png": "PNG"}
 
 
 def runtime_versions() -> tuple[str, str]:
+    _require_extra_python("ocr")
     try:
         versions = (version("rapidocr"), version("onnxruntime"))
     except PackageNotFoundError:

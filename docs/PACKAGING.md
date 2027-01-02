@@ -1,6 +1,6 @@
 # Packaging
 
-The 1.0 distribution is `pagewise-extract` at `1.0.0`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
+The 1.0 distribution is `pagewise-extract` at `1.0.0`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium and supports Python 3.10 or newer. The `ocr`, `preprocessing`, `images`, `docling` and `vision` extras require Python 3.11 or newer. Running Marker through Pagewise also uses the `preprocessing` extra.
 
 Build a local wheel from the repository root.
 
@@ -22,7 +22,7 @@ From the Pagewise checkout, use `python -m pip install .` in your Python environ
 
 These commands use a local checkout or wheel. The published legacy distribution uses the separate `pagewise-pdf-extractor` name. [Python package installation](https://packaging.python.org/en/latest/tutorials/installing-packages/) · [uv dependencies](https://docs.astral.sh/uv/concepts/projects/dependencies/) · [pipx examples](https://pipx.pypa.io/stable/reference/examples.html)
 
-Install `"path/to/pagewise_extract-1.0.0-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
+Install `"path/to/pagewise_extract-1.0.0-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.32.0. Prepare the model separately with `pagewise-extract models prepare`.
 
 Install the `preprocessing` extra for raster preparation with Pillow and NumPy. Install both extras as `[ocr,preprocessing]` to combine raster preparation with Pagewise OCR.
 
