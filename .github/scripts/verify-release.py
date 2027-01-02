@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+import hashlib
 import re
 import subprocess
 import tarfile
@@ -16,6 +17,13 @@ TAG = f"v{VERSION}"
 STEM = f"pagewise_extract-{VERSION}"
 WHEEL = f"{STEM}-py3-none-any.whl"
 SDIST = f"{STEM}.tar.gz"
+RELEASE_FILES = (
+    f"dist/{WHEEL}", f"dist/{SDIST}",
+    "images/core.tar.gz", "images/ocr.tar.gz",
+    "security/core-image.json", "security/core-python.json", "security/core-trivy.json",
+    "security/ocr-image.json", "security/ocr-python.json", "security/ocr-trivy.json",
+    "security/scanner.txt",
+)
 
 
 def git(*args):
@@ -64,6 +72,15 @@ def check_dist(directory):
                 "Unexpected distribution identity in artifact metadata.")
 
 
+def print_manifest(directory):
+    for name in RELEASE_FILES:
+        path = directory / name
+        require(path.is_file() and path.stat().st_size > 0, f"Missing or empty release file: {name}")
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        print(f"{digest}  {name}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -72,8 +89,12 @@ if __name__ == "__main__":
         source.add_argument(f"--{arg}", required=True)
     dist = commands.add_parser("dist")
     dist.add_argument("directory", type=Path)
+    manifest = commands.add_parser("manifest")
+    manifest.add_argument("directory", type=Path)
     args = parser.parse_args()
     if args.command == "source":
         check_source(args.ref, args.tag, args.commit, args.tree)
-    else:
+    elif args.command == "dist":
         check_dist(args.directory)
+    else:
+        print_manifest(args.directory)
