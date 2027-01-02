@@ -28,7 +28,18 @@
 
 ## Why Pagewise Extract?
 
-Read native PDFs and scans through one interface. Keep source and page references, and opt into layout, image extraction, Markdown export, or resumable PDF processing. [Full feature reference](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/FEATURES.md)
+- **Quality-aware routing:** Use reliable embedded PDF text; selectively OCR held pages when enabled instead of blindly accepting extraction.
+- **Document or pagewise:** Keep physical source references without mandatory page files; export Markdown or images only when requested.
+- **Reusable preprocessing:** Prepare multi-region scans, crop and rotate images, and preserve source geometry for your own OCR engine.
+- **Recover without reprocessing:** Resume compatible PDF runs from verified checkpoints and retry only failed or unattempted pages.
+- **Consistent across tools:** Plug in compatible providers, normalize existing results, and consume a versioned JSON contract with explicit failure diagnostics.
+- **Small by default:** One direct runtime dependency for native PDF extraction. Add OCR, layout, preprocessing or other capabilities only as needed.
+
+**Measured footprint:** ~115 kB wheel (dependencies separate) · 32 MB Small OCR model assets, prepared separately.
+
+**Measured local CLI runs:** 0.15 s native PDF test · 7.16 s prepared OCR test (CPU containers, reference workloads; not latency guarantees).
+
+[Full features and performance](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/FEATURES.md) · [Application and AI-agent integration](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/INTEGRATION.md)
 
 ## Quick start
 
@@ -106,7 +117,7 @@ Native extraction and prepared RapidOCR run locally. Installation and explicit m
 
 ## Packaging and extensions
 
-Use pip or uv for a Python project, or pipx for an isolated CLI. The repository also supports building local CPU containers from the same wheel. Compatible adapters can register a Python entry point and be selected explicitly. [Installation options](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/PACKAGING.md) · [Provider API](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/API.md#providers)
+Use pip or uv for a Python project, or pipx for an isolated CLI. The repository also supports building local CPU containers from the same wheel. Compatible adapters can register a Python entry point and be selected explicitly. [Installation options](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/PACKAGING.md) · [Provider API](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/API.md#providers) · [AI-agent documentation index](https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/llms.txt)
 
 ## Migration
 

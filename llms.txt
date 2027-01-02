@@ -1,0 +1,21 @@
+# Pagewise Extract
+
+> Modular Python library and CLI for native PDF extraction, optional local OCR, image preparation and extraction, layout/table providers, traceable document results and durable PDF recovery.
+
+Distribution and CLI: `pagewise-extract`. Python import: `pagewise_extract`. Base dependency: PDFium. Extras: `ocr`, `preprocessing`, `images`, `docling`, `vision`. Install only the capabilities required. The API and JSON schema are the integration surfaces. For native PDFs, start with the base; select OCR or a layout provider explicitly when needed. Inspect statuses and page references; never infer missing content or silently treat partial extraction as complete.
+
+## Documentation
+
+- [README and quick start](https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/README.md): Overview, differentiating features, examples and package identity.
+- [Features and measured resource footprint](https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/docs/FEATURES.md): Core versus optional extras, limitations and performance.
+- [Application and AI-agent integration](https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/docs/INTEGRATION.md): Provider selection, installation, status handling and safe integration.
+- [API and JSON schema](https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/docs/API.md): Extraction, preprocessing, images, exports, durable recovery and compatible providers.
+- [Packaging and provider setup](https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/docs/PACKAGING.md): Optional dependencies, explicit model preparation and Docker.
+- [Configuration](https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/docs/CONFIGURATION.md): Options, profiles and precedence.
+- [Environment and troubleshooting](https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/docs/ENVIRONMENT.md): Readiness, supported runtime behavior and diagnostic errors.
+- [Release and migration guide](https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/docs/RELEASE.md): Version pinning, legacy identity and migration/rollback.
+
+## Optional
+
+- [PyPI distribution](https://pypi.org/project/pagewise-extract/): Versions and installation metadata when published.
+- [Source repository](https://github.com/ebmurha/pagewise-extractor): Code, tests and issues.

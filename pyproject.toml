@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pagewise-extract"
 version = "1.0.0"
-description = "Document text extraction with native PDF support and pluggable providers."
+description = "Quality-aware PDF and image extraction with optional OCR, layout, provenance and pluggable providers."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -17,6 +17,12 @@ keywords = [
   "pdf-extraction",
   "pdfium",
   "document-extraction",
+  "ocr",
+  "pdf-text-extraction",
+  "image-extraction",
+  "document-layout",
+  "document-processing",
+  "rag",
 ]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
@@ -69,6 +75,8 @@ pagewise-extract = "pagewise_extract.cli:main"
 Homepage = "https://github.com/ebmurha/pagewise-extractor"
 Repository = "https://github.com/ebmurha/pagewise-extractor"
 Documentation = "https://github.com/ebmurha/pagewise-extractor/tree/main/docs"
+Features = "https://github.com/ebmurha/pagewise-extractor/blob/main/docs/FEATURES.md"
+Integration = "https://github.com/ebmurha/pagewise-extractor/blob/main/docs/INTEGRATION.md"
 Issues = "https://github.com/ebmurha/pagewise-extractor/issues"
 Changelog = "https://github.com/ebmurha/pagewise-extractor/blob/main/CHANGELOG.md"
 

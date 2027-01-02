@@ -1,45 +1,54 @@
 # Features
 
-Pagewise Extract provides a consistent interface for extracting content from PDFs and supported images, with optional engines and independently reusable processing capabilities.
+**One extraction interface. A small native core. Advanced capabilities only when needed.**
 
-## Extraction and quality
+Choose Pagewise Extract for consistent, quality-aware and traceable extraction across compatible engines, with independently reusable processing and recovery.
 
-- **Lightweight native extraction (base):** extract text from PDFs with PDFium, using one document handle.
-- **Embedded-text quality checks (base):** identify unreliable or missing text using quality signals such as corrupt characters and abnormal spacing. Distinguish usable text, verified blank pages and unresolved content.
-- **Selective local OCR (`ocr`):** opt in to automatic OCR for unresolved PDF pages, or force OCR. Process mixed native/scanned PDFs and single-frame JPEG/PNG images with RapidOCR and CPU ONNX Runtime.
-- **Explicit model preparation (`ocr`):** choose supported recognition languages and Small or Medium model assets; prepare and verify the cache before inference.
-- **Quality diagnostics:** retain confidence and failure information instead of silently accepting an unresolved result. Thresholds and extraction limits are configurable; these are heuristics, not a guarantee of correctness.
+## Core: included in every installation
 
-## Preprocessing and images
+Install `pagewise-extract`. Its only direct runtime dependency is PDFium.
 
-- **Independent raster preparation (`preprocessing`):** prepare an image or PDF page for your own OCR engine or use it with Pagewise OCR.
-- **Multi-region scanning (`preprocessing`):** detect two-up and other supported strip/grid layouts, preserve the whole raster if no safe boundary is found, or supply manual regions. Optional rotation and source-coordinate transforms preserve region provenance.
-- **Embedded-image extraction (base):** collect supported original JPEG streams with their occurrence identity and physical page.
-- **Image decoding, page rendering and cropping (`images`):** produce PNG artifacts from supported PDF streams, rendered pages or selected regions; share prepared OCR regions when requested and compatible.
-- **Bounded image output:** obtain image metadata, encoded bytes or explicit exported artifacts. Original embedded streams do not necessarily reproduce page appearance or provide placement.
+| Capability | What you get |
+| --- | --- |
+| Native PDF extraction | In-memory embedded text extraction with a single PDF handle; no models. |
+| Text quality checks | Detect unreliable text layers; distinguish usable text, verified blank pages and unresolved content. |
+| Source traceability | Versioned JSON, source SHA-256, physical page references, text offsets and provider diagnostics. |
+| Flexible output | Document-first text, optional page grouping, Markdown and explicit file exports. |
+| Original PDF images | Independently collect supported embedded JPEGs with occurrence and page identity. |
+| Selective recovery | Opt into durable PDF processing with verified checkpoints; retry failed or unattempted pages only. |
+| Provider interoperability | Register compatible Python/command adapters and normalize existing results without re-extraction. |
 
-## Document structure and output
+## Add only what you need
 
-- **Document-first results (base):** extract in memory from a path, bytes or seekable binary stream. Physical PDF page references are retained whether or not page grouping is selected.
-- **Structured layout and tables (`docling`):** select prepared CPU Docling for PDF layout, reading order and table analysis. This route is distinct from integrated OCR; request supported capabilities explicitly.
-- **Independent normalization:** normalize a compatible provider result or a supplied Docling document/conversion result without re-extracting the source. Missing or ambiguous coverage remains visible.
-- **Versioned JSON and provenance:** return source SHA-256 and MIME type, status, text, page references and offsets, provider attempts, requested/used capabilities, warnings and errors. Standalone images do not fabricate PDF page numbers.
-- **Optional Markdown and page exports (base):** serialize an existing result as document or physical-page Markdown, and explicitly export selected content and image artifacts. No mandatory output directories.
+| Extra | Adds | When to choose it |
+| --- | --- | --- |
+| `ocr` | Local CPU RapidOCR, automatic or forced OCR; Small/Medium models | Scanned or mixed PDFs, JPEG/PNG photos |
+| `preprocessing` | Two-up and multi-region splitting, manual crops, rotation and source-coordinate mapping | Multi-region scans or preparation for your own OCR |
+| `images` | Supported image decoding, PNG page renders and crops | Images or actual page appearance |
+| `docling` | CPU PDF layout, reading order, table structure and existing-result normalization | Structured documents and tables |
+| `vision` | PNG encoding for the optional caller-managed Ollama vision route | Explicitly selected local vision workflow |
 
-## Durable PDF processing
+**Existing runtimes:** caller-installed PyMuPDF, isolated Marker and Ollama are selectable without bundling them into the core. Extras are opt-in; models must be prepared explicitly. Docling's supplied layout route does not run integrated OCR. Unsafe or ambiguous splits are held intact; quality checks do not guarantee accuracy. [Provider setup](PACKAGING.md)
 
-- **Pagewise persistence:** opt into `process_pdf` / `process` for physical-page Markdown and atomic progress checkpoints.
-- **Selective recovery:** resume verified runs, retry only failed or unattempted pages, and reuse successful artifacts.
-- **Integrity and isolation:** match source, configuration and extractor version; verify artifact hashes/sizes, protect concurrent runs with locks, refuse incompatible or tampered checkpoints, and support separate runs.
-- **Combined Markdown and fail-fast:** optionally finalize a combined document from verified page files and stop at the first failed page when requested. Recovery applies to the durable page-processing path, not arbitrary whole-document providers.
+## Performance and resource footprint
 
-## Provider ecosystem and operation
+Measured locally on pre-publication 1.0.0 builds.
 
-- **Compatible external providers:** register an installed entry-point adapter, pass a provider instance or register a trusted command with the Python API. Select a provider explicitly against the versioned capability contract without changing the core.
-- **Caller-managed compatibility engines:** use PyMuPDF for native text, selected isolated Marker for OCR, or Ollama for opt-in vision in the durable PDF route. The caller installs runtimes, prepares assets, and handles their applicable terms. Vision fallback is off by default.
-- **Modular installation:** base uses PDFium, with independently selectable `ocr`, `preprocessing`, `images`, `docling` and `vision` extras. Installing an extra makes its capability available; execution remains explicitly controlled by policy/configuration.
-- **Guided setup and diagnostics:** preview dependency commands, generate a JSON profile on confirmation, inspect effective options, and check required runtimes/assets with `doctor`. Explicit options override the profile and defaults.
-- **Local-first execution:** native extraction and prepared local OCR can run offline. Optional networked vision requires explicit selection and a caller-managed server. Model preparation and file exports are explicit. Durable processing writes its checkpoint and page files to the selected output root.
-- **Distribution choices:** use Python package managers or an isolated CLI environment, or run the optional core/OCR container built from the same distribution. Docker is not required.
+| Metric | Native core | Local OCR (Small) |
+| --- | ---: | ---: |
+| Pagewise wheel, excluding dependencies | ~115 kB | Same wheel |
+| Direct runtime dependencies in base | 1 | Adds OCR dependencies |
+| Prepared model files | None | 31.75 MB |
+| Local container image | 51.9 MB | 211.0 MB |
+| CLI test time | 0.153 s | 7.159 s |
+| CLI peak RSS | 32.4 MiB | 564.6 MiB |
 
-For instructions and exact supported options, see [API](API.md), [configuration](CONFIGURATION.md), [installation and provider setup](PACKAGING.md), and [troubleshooting](ENVIRONMENT.md). Provider-specific capabilities, input types, licenses, model requirements and extraction limits apply.
+Wheel: [42a2883](https://github.com/ebmurha/pagewise-extractor/tree/42a2883dbaaff2969031d9370906caae5f4b0e3c). Container measurements: [7d1bea1](https://github.com/ebmurha/pagewise-extractor/tree/7d1bea159d46946bb4624f06454705b2fe75e956), same native source and requirements, local Linux x86-64 WSL2/Docker CPU, Python 3.12, different native/OCR test workloads, prepared read-only model cache. Image sizes exclude models and are local image bytes, not registry transfer sizes. Small model files total 31.75 MB; optional Medium files total 139.33 MB.
+
+**Earlier development reference:** warm in-process extraction of a synthetic 40-page French text PDF took a median of 41 ms on Windows and 53 ms on Ubuntu/WSL2 (two warmups, five runs, Python 3.12). An offline synthetic mixed PDF and two standalone image tests each recovered 8/8 expected fields. These are earlier-build measurements on specific fixtures, not final-build latency, universal accuracy or cross-engine comparisons.
+
+## Integrate
+
+[Application and AI-agent integration](INTEGRATION.md) · [API and output formats](API.md) · [Installation](PACKAGING.md) · [Configuration](CONFIGURATION.md) · [Troubleshooting](ENVIRONMENT.md)
+
+Use a single engine directly when its own interface suffices. Pagewise adds value when shared controls, optional capabilities and consistent results across tools are useful.
