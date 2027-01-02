@@ -13,9 +13,9 @@ from contextlib import closing
 from pathlib import Path
 from queue import Empty, Queue
 
-from ..config import ExtractOptions, ExtractionConfig, _require_extra_python
+from ..config import ExtractOptions, ExtractionConfig
 from ..document import _read_source
-from ..exceptions import DependencyMissingError, InvalidInputError, ProgressError, ProviderError
+from ..exceptions import InvalidInputError, ProgressError, ProviderError
 from ..images import _BoundedOutput, _ImageByteLimit
 from ..models import ProviderCapability, ProviderResult
 from ..progress import _unique_json_keys
@@ -63,11 +63,9 @@ class OllamaVisionExtractor(PageExtractor):
         config.ollama_origin()
         config.local_ollama_model()
         try:
-            _require_extra_python("vision")
             from PIL import Image  # noqa: F401
-        except (DependencyMissingError, ImportError, OSError) as exc:
-            message = (str(exc) if isinstance(exc, DependencyMissingError)
-                       else "Install pagewise-extract[vision] for Ollama page rendering.")
+        except (ImportError, OSError):
+            message = "Install pagewise-extract[vision] for Ollama page rendering."
             return ProviderCapability(self.name, False, ["Pillow"], fatal=[message] if config.force_fallback else [],
                                       degraded=[] if config.force_fallback else [message])
         return ProviderCapability(self.name, True)

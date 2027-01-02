@@ -173,7 +173,7 @@ def build_plan(args):
     }[manager]
     notes = [
         "This is a preview. Installation can use the network, and Pagewise never executes these commands.",
-        ("These extras require Python 3.11 or newer." if extras else "The base package requires Python 3.10 or newer."),
+        "Python 3.11 or newer is required. Python 3.12 is recommended.",
         "Installed sizes vary by platform and dependency versions.",
         "For an existing installation, include every extra you want and use your package manager's explicit upgrade workflow.",
     ]

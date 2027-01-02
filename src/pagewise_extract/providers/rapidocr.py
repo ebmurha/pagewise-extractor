@@ -11,7 +11,7 @@ from importlib.metadata import PackageNotFoundError, version
 from numbers import Real
 from pathlib import Path
 
-from ..config import ExtractOptions, _require_extra_python
+from ..config import ExtractOptions
 from ..exceptions import ConfigurationError, DependencyMissingError, InvalidInputError, ProviderError
 from ..models import Diagnostic, ProviderAttempt, ProviderCapability, ProviderResult, RegionOutcome
 from ..quality import assess_embedded_text
@@ -33,7 +33,6 @@ _MIME_FORMAT = {"image/jpeg": "JPEG", "image/png": "PNG"}
 
 
 def runtime_versions() -> tuple[str, str]:
-    _require_extra_python("ocr")
     try:
         versions = (version("rapidocr"), version("onnxruntime"))
     except PackageNotFoundError:

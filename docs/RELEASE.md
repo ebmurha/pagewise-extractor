@@ -4,13 +4,15 @@ Pagewise Extract 1.0.0 uses the distribution and CLI name `pagewise-extract` and
 
 ## Install 1.0.0
 
+Use Python 3.11 or newer with the base package and every extra. Python 3.12 is recommended.
+
 Use a [local wheel or checkout](PACKAGING.md) to evaluate a candidate. Once 1.0.0 is published, pin the version in your environment:
 
 ```sh
 python -m pip install "pagewise-extract==1.0.0"
 ```
 
-For local OCR, use Python 3.11 or newer and install `"pagewise-extract[ocr]==1.0.0"` and use the existing compatible prepared cache or [prepare models explicitly](../README.md#local-ocr). The core package reads PDF text without downloading model data. Use an environment lockfile to reproduce dependencies as well as the Pagewise version.
+For local OCR, install `"pagewise-extract[ocr]==1.0.0"` and use the existing compatible prepared cache or [prepare models explicitly](../README.md#local-ocr). The core package reads PDF text without downloading model data. Use an environment lockfile to reproduce dependencies as well as the Pagewise version.
 
 ## Upgrade and rollback
 

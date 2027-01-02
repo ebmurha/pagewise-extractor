@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .config import PreprocessOptions, _require_extra_python
+from .config import PreprocessOptions
 from .exceptions import ConfigurationError, DependencyMissingError, InvalidInputError, ProviderError
 from .models import LayoutArtifact, RegionGeometry
 from .providers.base import PDF_MIME_TYPE
@@ -41,7 +41,6 @@ class PreparedImage:
 
 
 def require_preprocessing() -> None:
-    _require_extra_python("preprocessing")
     try:
         import numpy  # noqa: F401
         from PIL import Image  # noqa: F401

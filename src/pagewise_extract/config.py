@@ -6,14 +6,13 @@ import hashlib
 import json
 import os
 import re
-import sys
 from dataclasses import asdict, dataclass, field
 from itertools import combinations
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
 
-from .exceptions import ConfigurationError, DependencyMissingError, UnsupportedCapabilityError
+from .exceptions import ConfigurationError, UnsupportedCapabilityError
 
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}")
 MIME_TYPE = re.compile(r"[a-z0-9][a-z0-9.+_-]{0,63}/[a-z0-9][a-z0-9.+_-]{0,63}")
@@ -21,11 +20,6 @@ OCR_MODELS = ("pp-ocrv6-small", "pp-ocrv6-medium")
 MAX_IMAGE_PIXELS = 16_000_000
 IMAGE_KINDS = ("embedded", "rendered", "cropped")
 MAX_IMAGE_INLINE_BYTES = 8 * 1024 * 1024
-
-
-def _require_extra_python(extra: str) -> None:
-    if sys.version_info < (3, 11):
-        raise DependencyMissingError(f"pagewise-extract[{extra}] requires Python 3.11 or newer.")
 
 
 @dataclass(frozen=True, slots=True)

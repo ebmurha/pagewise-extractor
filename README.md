@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/ebmurha/pagewise-extractor/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ebmurha/pagewise-extractor/ci.yml?branch=main&amp;style=flat-square" alt="CI on main"></a>
-  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-0F766E?style=flat-square&amp;logo=python&amp;logoColor=white" alt="Python 3.10 and newer"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.11%2B-0F766E?style=flat-square&amp;logo=python&amp;logoColor=white" alt="Python 3.11 and newer"></a>
   <a href="https://github.com/ebmurha/pagewise-extractor/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0F766E?style=flat-square" alt="Apache 2.0 license"></a>
   <a href="https://github.com/ebmurha/pagewise-extractor"><img src="https://img.shields.io/github/stars/ebmurha/pagewise-extractor?style=flat-square&amp;label=GitHub%20stars" alt="GitHub stars"></a>
   <a href="https://pypi.org/project/pagewise-pdf-extractor/0.3.0/"><img src="https://img.shields.io/badge/legacy%20PyPI-0.3.0-0F766E?style=flat-square" alt="Legacy PyPI release 0.3.0"></a>
@@ -43,7 +43,7 @@
 
 ## Quick start
 
-The base package supports Python 3.10 or newer. Optional extras require Python 3.11 or newer. From the root of this checkout, install Pagewise in your environment. Place a text-bearing PDF named `input.pdf` in the working directory.
+Use Python 3.11 or newer. Python 3.12 is recommended. From the root of this checkout, install Pagewise in your environment. Place a text-bearing PDF named `input.pdf` in the working directory.
 
 ```sh
 python -m pip install .

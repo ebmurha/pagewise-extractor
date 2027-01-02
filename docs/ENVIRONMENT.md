@@ -1,6 +1,6 @@
 # Environment checks
 
-Use Python 3.10 or newer for the base wheel and Python 3.11 or newer for optional extras. The base wheel requires PDFium. Pillow, NumPy, RapidOCR and Docling are installed through the relevant [optional extras](PACKAGING.md). Legacy providers use explicitly installed runtimes.
+Use Python 3.11 or newer. Python 3.12 is recommended. The base wheel requires PDFium. Pillow, NumPy, RapidOCR and Docling are installed through the relevant [optional extras](PACKAGING.md). Legacy providers use explicitly installed runtimes.
 
 ```sh
 pagewise-extract doctor

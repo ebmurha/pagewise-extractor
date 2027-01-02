@@ -1,6 +1,6 @@
 # Packaging
 
-The 1.0 distribution is `pagewise-extract` at `1.0.0`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium and supports Python 3.10 or newer. The `ocr`, `preprocessing`, `images`, `docling` and `vision` extras require Python 3.11 or newer. Running Marker through Pagewise also uses the `preprocessing` extra.
+The 1.0 distribution is `pagewise-extract` at `1.0.0`. It installs the `pagewise_extract` package and `pagewise-extract` console command. Use Python 3.11 or newer for all installations. Python 3.12 is recommended. The base install depends only on PDFium. Running Marker through Pagewise also uses the `preprocessing` extra.
 
 Build a local wheel from the repository root.
 
