@@ -81,12 +81,16 @@ class PyMuPDFTextExtractor(PageExtractor):
         )
 
 
+def valid_pymupdf_version(version: object) -> bool:
+    return isinstance(version, str) and bool(re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version))
+
+
 def _pymupdf():
     try:
         import pymupdf
 
         version = pymupdf.VersionBind
-        if (not isinstance(version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", version)
+        if (not valid_pymupdf_version(version)
                 or not callable(pymupdf.open) or not callable(pymupdf.Document.load_page)
                 or not callable(pymupdf.Page.get_text)):
             raise ValueError

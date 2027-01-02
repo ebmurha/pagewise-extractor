@@ -34,7 +34,7 @@ from .providers.marker_ocr import MarkerOCRExtractor, marker_profile, read_marke
 from .providers.subprocesses import CommandFailure
 from .providers.ollama_vision import OllamaFailure, OllamaModelChanged, OllamaVisionExtractor, valid_ollama_identity
 from .providers.pdfium import PDFiumProvider, _PDFIUM_LOCK, check_pdfium, iter_physical_pages, open_pdf
-from .providers.pymupdf_text import PyMuPDFTextExtractor
+from .providers.pymupdf_text import PyMuPDFTextExtractor, valid_pymupdf_version
 
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])", re.IGNORECASE)
@@ -391,7 +391,7 @@ def _run_provider(provider, source, number, total, config, attempts, accepted):
             version = actual_version
     elif provider.name == "pymupdf" and isinstance(result.metadata, dict):
         actual_version = result.metadata.get("provider_version")
-        if isinstance(actual_version, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", actual_version):
+        if valid_pymupdf_version(actual_version):
             version = actual_version
     elif provider.name == "ollama" and isinstance(result.metadata, dict):
         version, metadata = _vision_attempt_identity(result.metadata)
