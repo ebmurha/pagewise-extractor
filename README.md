@@ -24,7 +24,11 @@
   &middot; <a href="https://github.com/ebmurha/pagewise-extractor/issues"><img src="https://img.shields.io/badge/Report%20issue-0F766E?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Report issue"></a>
 </p>
 
-[&#9889; Quick start](#quick-start) &middot; [&#129520; Capabilities](#capabilities) &middot; [&#129517; How it works](#how-it-works) &middot; [&#128269; Local OCR](#local-ocr) &middot; [&#9881; Configuration](#configuration) &middot; [&#8599; Migration](#migration)
+[&#9889; Quick start](#quick-start) &middot; [&#129520; Features](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/FEATURES.md) &middot; [&#129517; How it works](#how-it-works) &middot; [&#128269; Local OCR](#local-ocr) &middot; [&#9881; Configuration](#configuration) &middot; [&#8599; Migration](#migration)
+
+## Why Pagewise Extract?
+
+Read native PDFs and scans through one interface. Keep source and page references, and opt into layout, image extraction, Markdown export, or resumable PDF processing. [Full feature reference](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/FEATURES.md)
 
 ## Quick start
 
