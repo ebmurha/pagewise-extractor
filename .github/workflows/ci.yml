@@ -50,3 +50,16 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -e . PyMuPDF numpy pypdf Pillow
       - run: python -m unittest discover -s tests
+
+  test:
+    needs: [wheel, compatibility]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require wheel and compatibility checks to pass
+        env:
+          WHEEL_RESULT: ${{ needs.wheel.result }}
+          COMPATIBILITY_RESULT: ${{ needs.compatibility.result }}
+        run: |
+          test "$WHEEL_RESULT" = success && test "$COMPATIBILITY_RESULT" = success
