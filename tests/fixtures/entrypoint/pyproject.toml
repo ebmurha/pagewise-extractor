@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "pagewise-example-adapter"
 version = "0.1.0"
 requires-python = ">=3.10"
-dependencies = ["pagewise-extract==1.0.0.dev20"]
+dependencies = ["pagewise-extract==1.0.0.dev21"]
 
 [project.entry-points."pagewise_extract.providers"]
 wheel-example = "pagewise_example_provider:ExampleProvider"

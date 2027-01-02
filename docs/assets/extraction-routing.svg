@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 338" role="img" aria-labelledby="title description">
+  <title id="title">Pagewise extraction routes</title>
+  <desc id="description">PDFium reads embedded PDF text and checks its quality. Accepted text goes to the result, and held pages go to RapidOCR when OCR is enabled. JPEG and PNG go to RapidOCR when OCR is enabled. Docling and compatible adapters run only when selected. The document result contains source identity and physical PDF page references. Grouping and exports are optional.</desc>
+  <style>
+    .frame {fill:#F8FAFC;stroke:#CBD5E1}
+    .node {fill:#FFFFFF;stroke:#94A3B8}
+    .selected {fill:#F0FDFA;stroke:#0F766E}
+    .edge {fill:none;stroke:#0F766E;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+    .head {fill:#0F766E}
+    text {font:500 14px system-ui,sans-serif;fill:#0F172A;text-anchor:middle}
+    .title {font-weight:700}
+    .sub {font-size:13px;fill:#334155}
+    @media (prefers-color-scheme:dark) {
+      .frame {fill:#0F172A;stroke:#475569}
+      .node {fill:#1E293B;stroke:#64748B}
+      .selected {fill:#143432;stroke:#2DD4BF}
+      .edge {stroke:#2DD4BF}
+      .head {fill:#2DD4BF}
+      text {fill:#F1F5F9}
+      .sub {fill:#CBD5E1}
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path class="head" d="M0 0l10 5-10 5z"/>
+    </marker>
+  </defs>
+  <rect class="frame" x=".5" y=".5" width="519" height="337" rx="13"/>
+  <g class="edge" marker-end="url(#arrow)">
+    <path d="M86 58v24"/>
+    <path d="M260 58v116"/>
+    <path d="M434 58v24"/>
+    <path d="M86 144v116"/>
+    <path d="M154 121h40v53"/>
+    <path d="M260 225v35"/>
+    <path d="M434 144v116"/>
+  </g>
+  <g class="node">
+    <rect x="21" y="18" width="130" height="40" rx="7"/>
+    <rect x="195" y="18" width="130" height="40" rx="7"/>
+    <rect x="369" y="18" width="130" height="40" rx="7"/>
+    <rect x="18" y="83" width="136" height="61" rx="7"/>
+    <rect x="363" y="83" width="142" height="61" rx="7"/>
+  </g>
+  <g class="selected">
+    <rect x="174" y="175" width="172" height="50" rx="7"/>
+    <rect x="21" y="261" width="478" height="59" rx="8"/>
+  </g>
+  <text class="title" x="86" y="43">PDF</text>
+  <text class="title" x="260" y="43">JPEG / PNG</text>
+  <text class="title" x="434" y="43">Explicit selection</text>
+  <text class="title" x="86" y="107">PDFium</text>
+  <text class="sub" x="86" y="128">Text + quality check</text>
+  <text class="title" x="434" y="107">Docling / adapter</text>
+  <text class="sub" x="434" y="128">Selected capabilities</text>
+  <text class="sub" x="86" y="211" dx="-31">Accepted</text>
+  <text class="sub" x="260" y="104" dx="44">OCR enabled</text>
+  <text class="sub" x="194" y="161" dx="-50">Held + OCR on</text>
+  <text class="title" x="260" y="196">RapidOCR</text>
+  <text class="sub" x="260" y="214">Prepared local models</text>
+  <text class="title" x="260" y="285">Document result</text>
+  <text class="sub" x="260" y="305">Source identity · PDF page refs · optional grouping and exports</text>
+</svg>

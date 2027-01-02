@@ -11,7 +11,7 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from .config import IMAGE_KINDS, ExtractOptions
-from .document import extract
+from .document import _resolve_document_provider, extract
 from .exceptions import (
     ConfigurationError,
     DependencyMissingError,
@@ -22,7 +22,7 @@ from .exceptions import (
     InvalidInputError,
     UnsupportedCapabilityError,
 )
-from .providers.registry import provider_inventory, resolve_provider
+from .providers.registry import provider_inventory
 
 
 class _UsageError(Exception):
@@ -205,11 +205,7 @@ def _doctor(options: ExtractOptions, *, selected: bool) -> int:
     for name, status in inventory.items():
         print(f"{name}: {status}")
     if selected:
-        from .preprocessing import require_preprocessing
-
-        if options.preprocessing is not None:
-            require_preprocessing()
-        resolve_provider(options, None)
+        options, _ = _resolve_document_provider(options, options.source_type)
         print(f"{options.provider}: ready for the selected settings")
         return 0
     from .providers.rapidocr import runtime_versions

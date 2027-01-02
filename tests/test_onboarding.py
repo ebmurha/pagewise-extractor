@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from pagewise_extract.cli import main
@@ -70,7 +71,7 @@ class OnboardingTests(unittest.TestCase):
         profile = json.loads(baseline)
         profile.update(provider_config={"key": "opaque-value"}, model_cache=str(self.root), pagewise=True)
         target.write_text(json.dumps(profile), encoding="utf-8")
-        with patch("pagewise_extract.cli.resolve_provider", side_effect=AssertionError("provider loaded")):
+        with patch("pagewise_extract.document.resolve_provider", side_effect=AssertionError("provider loaded")):
             code, out, _ = self.call("inspect", "--profile", str(target), "--no-pagewise", "--format", "json")
         self.assertEqual(code, 0)
         self.assertNotIn("opaque-value", out.getvalue())
@@ -82,7 +83,7 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["options"]["image_options"]["kinds"], ["embedded"])
 
     def test_doctor_checks_only_explicitly_selected_route(self):
-        with patch("pagewise_extract.cli.resolve_provider", side_effect=DependencyMissingError("Prepare the model.")) as check:
+        with patch("pagewise_extract.document.resolve_provider", side_effect=DependencyMissingError("Prepare the model.")) as check:
             code, _, _ = self.call("doctor")
             self.assertEqual(code, 0)
             check.assert_not_called()
@@ -90,6 +91,29 @@ class OnboardingTests(unittest.TestCase):
             self.assertEqual(code, 4)
             self.assertIn("Prepare the model.", err.getvalue())
             self.assertEqual(check.call_args.args[0].language, "fr")
+
+    def test_doctor_shares_declared_source_routing(self):
+        options = ("--source-type", "image/png", "--ocr", "never")
+        code, out, err = self.call("doctor", *options)
+        self.assertEqual(code, 4)
+        self.assertNotIn("ready for the selected settings", out.getvalue())
+        self.assertIn("Enable OCR", err.getvalue())
+
+        profile = self.root / "png.json"
+        profile.write_text('{"source_type": "image/png", "ocr": "never"}', encoding="utf-8")
+        code, _, _ = self.call("doctor", "--profile", str(profile))
+        self.assertEqual(code, 4)
+
+        code, out, _ = self.call("doctor", "--source-type", "application/pdf", "--ocr", "never")
+        self.assertEqual(code, 0)
+        self.assertIn("pdfium: ready for the selected settings", out.getvalue())
+
+        with patch("pagewise_extract.document.resolve_provider",
+                   return_value=SimpleNamespace(input_types=("image/png",))) as check:
+            code, out, _ = self.call("doctor", "--source-type", "image/png", "--ocr", "auto")
+        self.assertEqual(code, 0)
+        self.assertEqual(check.call_args.args[0].provider, "rapidocr")
+        self.assertIn("rapidocr: ready for the selected settings", out.getvalue())
 
     def test_interactive_cancel_and_noninteractive_error(self):
         code, out, _ = self.call("setup", "--format", "json")

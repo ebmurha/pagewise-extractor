@@ -1,12 +1,30 @@
-# Pagewise Extract
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
+    <img src="https://img.shields.io/badge/Pagewise-Extract-0F766E?style=for-the-badge" width="380" alt="Pagewise Extract">
+  </picture>
+</h1>
 
-Extract text from PDFs and scans with a Python API or CLI. Start with embedded PDF text, add local OCR or layout analysis when needed, and trace the result back to the source hash and physical pages.
+<p align="center">Extract PDF text, run local OCR, or analyze document layout with a Python API and CLI. Trace each result to its source and physical pages.</p>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/ebmurha/pagewise-extractor/ci.yml?branch=main)](https://github.com/ebmurha/pagewise-extractor/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue)](https://www.python.org/)
-[![Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](https://www.apache.org/licenses/LICENSE-2.0)
+<p align="center">
+  <a href="https://github.com/ebmurha/pagewise-extractor/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ebmurha/pagewise-extractor/ci.yml?branch=main&amp;style=flat-square" alt="CI on main"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-0F766E?style=flat-square&amp;logo=python&amp;logoColor=white" alt="Python 3.10 and newer"></a>
+  <a href="https://github.com/ebmurha/pagewise-extractor/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0F766E?style=flat-square" alt="Apache 2.0 license"></a>
+  <a href="https://github.com/ebmurha/pagewise-extractor"><img src="https://img.shields.io/github/stars/ebmurha/pagewise-extractor?style=flat-square&amp;label=GitHub%20stars" alt="GitHub stars"></a>
+  <a href="https://pypi.org/project/pagewise-pdf-extractor/0.3.0/"><img src="https://img.shields.io/badge/legacy%20PyPI-0.3.0-0F766E?style=flat-square" alt="Legacy PyPI release 0.3.0"></a>
+  <a href="https://pepy.tech/projects/pagewise-pdf-extractor" title="Legacy pagewise-pdf-extractor download statistics">Legacy <img src="https://static.pepy.tech/badge/pagewise-pdf-extractor" alt="PyPI downloads for the legacy pagewise-pdf-extractor distribution"></a>
+  <a href="https://github.com/ebmurha/pagewise-extractor/commits/main/"><img src="https://img.shields.io/github/last-commit/ebmurha/pagewise-extractor/main?style=flat-square" alt="Latest commit on main"></a>
+</p>
 
-[Quick start](#quick-start) · [Capabilities](#capabilities) · [Local OCR](#local-ocr) · [Configuration](#configuration) · [Migration](#migration)
+<p align="center">
+  <a href="https://github.com/ebmurha/pagewise-extractor/blob/main/docs/PACKAGING.md"><img src="https://img.shields.io/badge/Docs-0F766E?style=for-the-badge&amp;logo=readthedocs&amp;logoColor=white" alt="Docs"></a>
+  &middot; <a href="mailto:admin@riseos.work"><img src="https://img.shields.io/badge/%E2%9C%89%20Contact-0F766E?style=for-the-badge" alt="Contact"></a>
+  &middot; <a href="https://github.com/ebmurha/pagewise-extractor/issues"><img src="https://img.shields.io/badge/Report%20issue-0F766E?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Report issue"></a>
+</p>
+
+[&#9889; Quick start](#quick-start) &middot; [&#129520; Capabilities](#capabilities) &middot; [&#129517; How it works](#how-it-works) &middot; [&#128269; Local OCR](#local-ocr) &middot; [&#9881; Configuration](#configuration) &middot; [&#8599; Migration](#migration)
 
 ## Quick start
 
@@ -49,6 +67,15 @@ Use `extract` for an in-memory result. Add `--export-dir output --export-markdow
 
 For image collection alone, run `pagewise-extract images input.pdf`. For Docling’s CPU install, independent providers, and existing Marker or Ollama environments, follow the [packaging and provider guide](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/PACKAGING.md).
 
+## How it works
+
+<picture>
+  <source media="(min-width: 0px)" srcset="docs/assets/extraction-routing.svg">
+  <img src="https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/docs/assets/extraction-routing.svg" width="520" alt="Extraction routes from PDFium text, RapidOCR for images and held PDF pages, or a selected layout provider to a document result.">
+</picture>
+
+PDFium checks embedded PDF text and sends held pages to RapidOCR when OCR is enabled. Single-frame JPEG and PNG inputs require OCR. Layout extraction can use Docling or an explicitly selected compatible provider. The document result records source provenance and physical page references. Page grouping and Markdown export are opt-in.
+
 ## Local OCR
 
 From the checkout, install the extra and explicitly prepare the default PP-OCRv6 Small assets. The model files total about 32 MB separately from the Python runtime.
@@ -69,7 +96,7 @@ pagewise-extract extract scan.pdf --ocr auto --language en --format json
 pagewise-extract setup --plan --source . --features ocr --route ocr --language en
 ```
 
-Setup can write a new JSON profile with explicit confirmation. `inspect --format json` shows effective settings without opening a document. Explicit flags override the selected profile, which overrides built-in defaults. `doctor` lists known providers, and adding `--ocr auto --language en` checks the selected runtime and prepared cache. [Configuration guide](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/CONFIGURATION.md)
+Setup can write a new JSON profile with explicit confirmation. `inspect --format json` shows effective settings without opening a document. Explicit flags override the selected profile, which overrides built-in defaults. `doctor` lists known providers, and adding `--ocr auto --language en` checks the selected runtime and prepared cache. Add `--source-type image/png` or another MIME type to check the route for that input. For example, `doctor --source-type image/png --ocr never` reports `unsupported_capability`, just as extraction does for that setting. [Configuration guide](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/CONFIGURATION.md)
 
 Native extraction and prepared RapidOCR run locally. Installation and explicit model preparation can use the network. Ollama vision requires explicit selection and a caller-managed local-only server. OCR quality depends on the source. Held pages retain their physical page numbers and diagnostic reasons. In JSON mode, the CLI returns one result or error object, with exit status 3 for unresolved or partial extraction. [Environment and troubleshooting](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/ENVIRONMENT.md)
 

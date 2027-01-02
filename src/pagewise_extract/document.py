@@ -133,6 +133,38 @@ def _source_type(source, content: bytes, declared: str | None) -> str:
     return "application/octet-stream"
 
 
+def _resolve_document_provider(
+    options: ExtractOptions,
+    source_type: str | None,
+    providers: Mapping[str, Provider] | None = None,
+) -> tuple[ExtractOptions, Provider]:
+    """Route a known source type, then check the selected provider and settings."""
+    if options.provider == "pdfium" and source_type not in (None, PDF_MIME_TYPE):
+        if source_type in OCR_IMAGE_TYPES:
+            if options.ocr == "never":
+                raise UnsupportedCapabilityError("Enable OCR with ocr='auto' or ocr='always' for a JPEG or PNG.")
+            options = replace(options, provider=options.ocr_provider)
+        else:
+            raise InvalidInputError("Select a provider that supports this source format.")
+    if options.provider == "rapidocr":
+        if (source_type is not None and source_type not in OCR_IMAGE_TYPES) or options.ocr == "never":
+            raise UnsupportedCapabilityError("Select PDFium for PDFs or enable OCR for a standalone JPEG or PNG.")
+    elif options.provider != "pdfium" and options.ocr != "never":
+        raise UnsupportedCapabilityError("Select PDFium or RapidOCR to use the local OCR policy.")
+    if options.pagewise and source_type not in (None, PDF_MIME_TYPE):
+        raise UnsupportedCapabilityError("Physical page grouping requires a PDF source.")
+    if options.image_options is not None and source_type not in (None, PDF_MIME_TYPE):
+        raise UnsupportedCapabilityError("Image collection requires a PDF source.")
+    if options.preprocessing is not None:
+        from .preprocessing import require_preprocessing
+
+        require_preprocessing()
+    provider = resolve_provider(options, providers)
+    if source_type is not None and source_type not in provider.input_types:
+        raise InvalidInputError(f"The selected provider does not accept {source_type}.")
+    return options, provider
+
+
 def extract(
     source: str | os.PathLike[str] | bytes | BinaryIO,
     *,
@@ -149,29 +181,7 @@ def extract(
     options.validate()
     content = _read_source(source, options.max_input_bytes)
     source_type = _source_type(source, content, options.source_type)
-    if options.provider == "pdfium" and source_type != PDF_MIME_TYPE:
-        if source_type in OCR_IMAGE_TYPES:
-            if options.ocr == "never":
-                raise UnsupportedCapabilityError("Enable OCR with ocr='auto' or ocr='always' for a JPEG or PNG.")
-            options = replace(options, provider=options.ocr_provider)
-        else:
-            raise InvalidInputError("Select a provider that supports this source format.")
-    if options.provider == "rapidocr":
-        if source_type not in OCR_IMAGE_TYPES or options.ocr == "never":
-            raise UnsupportedCapabilityError("Select PDFium for PDFs or enable OCR for a standalone JPEG or PNG.")
-    elif options.provider != "pdfium" and options.ocr != "never":
-        raise UnsupportedCapabilityError("Select PDFium or RapidOCR to use the local OCR policy.")
-    if options.pagewise and source_type != PDF_MIME_TYPE:
-        raise UnsupportedCapabilityError("Physical page grouping requires a PDF source.")
-    if options.image_options is not None and source_type != PDF_MIME_TYPE:
-        raise UnsupportedCapabilityError("Image collection requires a PDF source.")
-    if options.preprocessing is not None:
-        from .preprocessing import require_preprocessing
-
-        require_preprocessing()
-    provider = resolve_provider(options, providers)
-    if source_type not in provider.input_types:
-        raise InvalidInputError(f"The selected provider does not accept {source_type}.")
+    options, provider = _resolve_document_provider(options, source_type, providers)
     requested = tuple(options.capabilities)
     if not set(requested).issubset(provider.capabilities):
         raise UnsupportedCapabilityError("Select a provider that supports the requested capabilities.")

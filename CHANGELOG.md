@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0.dev21
+
+- Apply extraction route checks in `doctor` for the selected input and OCR mode.
+- Add theme-aware Pagewise artwork and an extraction routing diagram to the README.
+
 ## 1.0.0.dev20
 
 - Add installation previews, optional JSON profiles, and effective settings inspection.
