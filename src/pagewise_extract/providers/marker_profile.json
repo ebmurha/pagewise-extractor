@@ -1,0 +1,42 @@
+{
+  "packages": {
+    "marker-pdf": "1.10.2",
+    "surya-ocr": "0.17.1"
+  },
+  "arguments": [
+    "{prepared_pdf}",
+    "--output_format", "markdown",
+    "--output_dir", "{output_dir}",
+    "--force_ocr",
+    "--paginate_output",
+    "--page_separator", "{page_separator}",
+    "--disable_multiprocessing",
+    "--disable_image_extraction"
+  ],
+  "environment": {
+    "MODEL_CACHE_DIR": "{cache}",
+    "FONT_PATH": "{font}",
+    "FONT_DIR": "{font_dir}",
+    "S3_BASE_URL": "file:///pagewise-offline",
+    "ARTIFACT_URL": "file:///pagewise-offline",
+    "RECOGNITION_FONT_DL_BASE": "file:///pagewise-offline",
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "TORCHINDUCTOR_CACHE_DIR": "{temporary}/torchinductor",
+    "DETECTOR_BATCH_SIZE": "1",
+    "LAYOUT_BATCH_SIZE": "1",
+    "RECOGNITION_BATCH_SIZE": "1",
+    "TABLE_REC_BATCH_SIZE": "1",
+    "OCR_ERROR_BATCH_SIZE": "1",
+    "TORCH_DEVICE": "cpu"
+  },
+  "cache_revisions": [
+    "layout/2025_09_23",
+    "ocr_error_detection/2025_02_18",
+    "table_recognition/2025_02_18",
+    "text_detection/2025_05_07",
+    "text_recognition/2025_09_23"
+  ],
+  "installation_font": "static/fonts/GoNotoCurrent-Regular.ttf",
+  "cache_font": "GoNotoCurrent-Regular.ttf"
+}

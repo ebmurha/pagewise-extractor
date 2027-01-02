@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import unittest
@@ -6,17 +7,20 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pagewise_pdf_extractor import ExtractionConfig
-from pagewise_pdf_extractor.markdown import write_page_markdown
-from pagewise_pdf_extractor.models import LayoutArtifact
-from pagewise_pdf_extractor.preprocessing import PreparedOCRPage
-from pagewise_pdf_extractor.providers.marker_ocr import (
+from pagewise_extract.config import ExtractionConfig
+from pagewise_extract.markdown import write_page_markdown
+from pagewise_extract.models import LayoutArtifact
+from pagewise_extract.preprocessing import PreparedOCRPage
+from pagewise_extract.providers.marker_ocr import (
     PAGE_BREAK,
     MarkerOCRExtractor,
-    _ProcessResult,
+    MarkerRuntime,
     _logical_page_headings,
 )
-from pagewise_pdf_extractor.quality import assess_embedded_text
+from pagewise_extract.quality import assess_embedded_text
+
+SAMPLE_ROOT = Path(os.environ.get("PAGEWISE_TEST_PDF_SAMPLES",
+                                 Path(__file__).resolve().parents[1] / "local-docs" / "samples"))
 
 
 class EmbeddedTextQualityTests(unittest.TestCase):
@@ -72,15 +76,15 @@ class OCRPreprocessingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            import fitz  # noqa: F401
+            import pypdfium2  # noqa: F401
             import numpy  # noqa: F401
         except Exception as exc:
             raise unittest.SkipTest(f"visual preprocessing dependencies unavailable: {exc}")
 
     def test_supplied_two_up_sample_splits_every_physical_page(self):
-        from pagewise_pdf_extractor.preprocessing import prepare_page_for_ocr
+        from pagewise_extract.preprocessing import prepare_page_for_ocr
 
-        sample = Path(__file__).resolve().parents[1] / "local-docs" / "samples" / "two-up-pdf-sample.pdf"
+        sample = SAMPLE_ROOT / "two-up-pdf-sample.pdf"
         if not sample.exists():
             self.skipTest("private two-up regression sample is not available")
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -97,9 +101,9 @@ class OCRPreprocessingTests(unittest.TestCase):
                 self.assertEqual([a.metadata["logical_index"] for a in prepared.artifacts], [1, 2])
 
     def test_supplied_two_up_sample_splits_at_production_dpi(self):
-        from pagewise_pdf_extractor.preprocessing import prepare_page_for_ocr
+        from pagewise_extract.preprocessing import prepare_page_for_ocr
 
-        sample = Path(__file__).resolve().parents[1] / "local-docs" / "samples" / "two-up-pdf-sample.pdf"
+        sample = SAMPLE_ROOT / "two-up-pdf-sample.pdf"
         if not sample.exists():
             self.skipTest("private two-up regression sample is not available")
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -115,9 +119,9 @@ class OCRPreprocessingTests(unittest.TestCase):
         self.assertGreater(prepared.split_confidence, 0.8)
 
     def test_supplied_distiller_sample_is_not_split(self):
-        from pagewise_pdf_extractor.preprocessing import prepare_page_for_ocr
+        from pagewise_extract.preprocessing import prepare_page_for_ocr
 
-        sample = Path(__file__).resolve().parents[1] / "local-docs" / "samples" / "incorrect-pdf-from-word.pdf"
+        sample = SAMPLE_ROOT / "incorrect-pdf-from-word.pdf"
         if not sample.exists():
             self.skipTest("private Distiller regression sample is not available")
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -148,21 +152,26 @@ class OCRPreprocessingTests(unittest.TestCase):
         )
         seen_command = []
 
-        def fake_run(command):
+        def fake_run(command, payload, **kwargs):
             seen_command.extend(command)
             output_dir = Path(command[command.index("--output_dir") + 1])
-            (output_dir / "result.md").write_text(
+            target = output_dir / "prepared"
+            target.mkdir(parents=True)
+            (target / "prepared.md").write_text(
                 f"{{0}}{PAGE_BREAK}\nLeft text\n{{1}}{PAGE_BREAK}\nRight text",
                 encoding="utf-8",
             )
-            return _ProcessResult(0, "ok")
+            return b"console output"
 
         with patch(
-            "pagewise_pdf_extractor.providers.marker_ocr.prepare_page_for_ocr",
+            "pagewise_extract.providers.marker_ocr.prepare_page_for_ocr",
             return_value=prepared,
         ), patch(
-            "pagewise_pdf_extractor.providers.marker_ocr._run_streamed",
+            "pagewise_extract.providers.marker_ocr.run_bounded",
             side_effect=fake_run,
+        ), patch(
+            "pagewise_extract.providers.marker_ocr._runtime",
+            return_value=MarkerRuntime(Path(sys.executable), Path.cwd(), Path("font.ttf")),
         ):
             result = MarkerOCRExtractor().extract_page(
                 Path("source.pdf"),

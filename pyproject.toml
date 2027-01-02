@@ -3,54 +3,78 @@ requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pagewise-pdf-extractor"
-version = "0.3.0"
-description = "Page-wise PDF to Markdown extraction with text extraction, OCR, LLM fallback, and progress metadata."
+name = "pagewise-extract"
+version = "1.0.0"
+description = "Quality-aware PDF and image extraction with optional OCR, layout, provenance and pluggable providers."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-authors = [{ name = "pagewise-pdf-extractor maintainers" }]
+authors = [{ name = "ebmurha", email = "admin@riseos.work" }]
+maintainers = [{ name = "ebmurha", email = "admin@riseos.work" }]
 keywords = [
   "pdf",
   "pdf-extraction",
+  "pdfium",
+  "document-extraction",
   "ocr",
-  "markdown",
+  "pdf-text-extraction",
+  "image-extraction",
+  "document-layout",
+  "document-processing",
   "rag",
-  "pymupdf",
-  "marker",
-  "ollama",
 ]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Topic :: Text Processing",
   "Topic :: Utilities",
 ]
-dependencies = [
-  "marker-pdf",
-  "pypdf",
-  "PyMuPDF",
-  "numpy",
-  "tqdm",
-  "python-json-logger",
-  "python-dotenv",
-  "platformdirs",
+dependencies = ["pypdfium2==5.16.1"]
+
+[project.optional-dependencies]
+docling = [
+  "docling-slim[format-pdf,convert-core,models-local]==2.159.2",
+  "opencv-python-headless>=4.6.0.66,<6",
+  "filelock>=4.3.0",
+  "transformers>=5.25.0",
+  "Pillow>=13.1.0",
+]
+images = [
+  "Pillow>=13.1.0",
+]
+preprocessing = [
+  "Pillow>=13.1.0",
+  "numpy>=1.23.5,<3",
+]
+vision = [
+  "Pillow>=13.1.0",
+]
+ocr = [
+  "rapidocr==3.10.1",
+  "onnxruntime==1.32.0",
+  "Pillow>=13.1.0",
+  "platformdirs>=4",
+  "omegaconf>=2.3,<3",
 ]
 
 [project.scripts]
-pagewise-pdf-extractor = "pagewise_pdf_extractor.cli:main"
+pagewise-extract = "pagewise_extract.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/ebmurha/pagewise-pdf-extractor"
-Repository = "https://github.com/ebmurha/pagewise-pdf-extractor"
-Documentation = "https://github.com/ebmurha/pagewise-pdf-extractor/tree/main/docs"
-Issues = "https://github.com/ebmurha/pagewise-pdf-extractor/issues"
-Changelog = "https://github.com/ebmurha/pagewise-pdf-extractor/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/ebmurha/pagewise-extractor"
+Repository = "https://github.com/ebmurha/pagewise-extractor"
+Documentation = "https://github.com/ebmurha/pagewise-extractor/tree/main/docs"
+Features = "https://github.com/ebmurha/pagewise-extractor/blob/main/docs/FEATURES.md"
+Integration = "https://github.com/ebmurha/pagewise-extractor/blob/main/docs/INTEGRATION.md"
+Issues = "https://github.com/ebmurha/pagewise-extractor/issues"
+Changelog = "https://github.com/ebmurha/pagewise-extractor/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"pagewise_extract.providers" = ["marker_profile.json", "marker_profile_indra.json"]

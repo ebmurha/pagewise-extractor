@@ -3,8 +3,8 @@
 ## Validation
 
 - [ ] `python -m unittest discover -s tests -p "test_*.py"`
-- [ ] `python -c "from pagewise_pdf_extractor import ExtractionConfig, process_pdf, validate_environment; print('ok')"`
-- [ ] `pagewise-pdf-extractor --help`
+- [ ] `pagewise-extract doctor`
+- [ ] Installed-wheel checks for packaging or CLI changes
 
 ## Documentation
 

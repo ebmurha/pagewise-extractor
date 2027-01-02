@@ -1,70 +1,15 @@
-# Environment and Provider Setup
+# Environment checks
 
-This package separates Python installation from external OCR tooling. Text-native extraction only needs Python dependencies. OCR and fallback paths need local binaries.
+Use Python 3.11 or newer. Python 3.12 is recommended. The base wheel requires PDFium. Pillow, NumPy, RapidOCR and Docling are installed through the relevant [optional extras](PACKAGING.md). Legacy providers use explicitly installed runtimes.
 
-## Install Python Package
-
-From PyPI when available:
-
-```powershell
-python -m pip install pagewise-pdf-extractor
+```sh
+pagewise-extract doctor
+pagewise-extract doctor --ocr auto --language fr
+pagewise-extract doctor --profile layout.json
 ```
 
-Pinned GitHub install:
+The first command shows lightweight inventory. The second requires the CPU OCR runtime and matching prepared models. The last checks the selected route and its required assets. Exit status 4 identifies an unavailable dependency, capability, or provider. Run the preparation command shown by the diagnostic with the same language, model and cache. A corrupted model file is replaced only by explicit preparation.
 
-```txt
-pagewise-pdf-extractor @ git+https://github.com/ebmurha/pagewise-pdf-extractor.git@v0.3.0
-```
+Use `process --validate-environment` with your selected legacy flags to check local prerequisites. The explicit vision route checks the authorized model and endpoint when vision is attempted. Installation and explicit model preparation may use the network; native PDF and prepared RapidOCR extraction run locally. Third-party adapters can have their own requirements.
 
-## Validate Environment
-
-CLI:
-
-```powershell
-pagewise-pdf-extractor --validate-environment
-```
-
-Python:
-
-```python
-from pagewise_pdf_extractor import ExtractionConfig, validate_environment
-
-report = validate_environment(ExtractionConfig())
-print(report.summary)
-```
-
-Use forced modes to validate a specific path:
-
-```powershell
-pagewise-pdf-extractor --validate-environment --force-ocr
-pagewise-pdf-extractor --validate-environment --force-fallback
-```
-
-## Provider Requirements
-
-PyMuPDF text extraction:
-
-- Python package: `PyMuPDF`
-
-Marker OCR:
-
-- Python package: `marker-pdf`
-- Binary on `PATH`: `marker_single`
-
-Ollama fallback:
-
-- Binary on `PATH`: `ollama`
-- Binary on `PATH`: `pdftoppm`
-- Local Ollama model available, for example `deepseek-ocr`
-
-## Application Integration Recommendation
-
-Applications should call `validate_environment(config)` during setup or before an extraction run and display the report to users or administrators.
-
-Recommended behavior:
-
-- fatal blockers: stop and show setup instructions
-- degraded fallback: warn but allow text-native extraction
-- missing optional provider: record degraded capability
-
-Do not wait for a page extraction failure to tell users that `marker_single`, `ollama`, or `pdftoppm` is missing.
+The [v0.3.0 setup guide](https://github.com/ebmurha/pagewise-extractor/blob/v0.3.0/docs/ENVIRONMENT.md) covers the published legacy command.

@@ -7,17 +7,12 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pagewise_pdf_extractor import (
-    ConcurrencyError,
-    ExtractionConfig,
-    ExtractionResult,
-    LayoutArtifact,
-    process_pdf,
-    validate_environment,
-)
-from pagewise_pdf_extractor.api import EXTRACTOR_VERSION
-from pagewise_pdf_extractor.models import EnvironmentReport, ProviderCapability, ProviderResult
-from pagewise_pdf_extractor.providers.base import markdown_layout_artifacts
+from pagewise_extract.api import EXTRACTOR_VERSION, process_pdf
+from pagewise_extract.config import ExtractionConfig
+from pagewise_extract.environment import validate_environment
+from pagewise_extract.exceptions import ConcurrencyError
+from pagewise_extract.models import EnvironmentReport, ExtractionResult, LayoutArtifact, ProviderCapability, ProviderResult
+from pagewise_extract.providers.base import markdown_layout_artifacts
 
 
 def clean_report():
@@ -37,20 +32,20 @@ class PackageApiTests(unittest.TestCase):
 
     def run_with_patches(self, config=None, pages=1):
         config = config or ExtractionConfig()
-        with patch("pagewise_pdf_extractor.api.validate_environment", return_value=clean_report()), \
-            patch("pagewise_pdf_extractor.api.get_total_pages", return_value=pages):
+        with patch("pagewise_extract.api.validate_environment", return_value=clean_report()), \
+            patch("pagewise_extract.api.get_total_pages", return_value=pages):
             return process_pdf(self.pdf_path, self.output_root, config=config, run_id="run1")
 
     def test_public_api_returns_structured_result_and_progress(self):
         with patch(
-            "pagewise_pdf_extractor.api.PyMuPDFTextExtractor.extract_page",
+            "pagewise_extract.api.PyMuPDFTextExtractor.extract_page",
             return_value=ProviderResult(
                 text="embedded text with enough characters to pass the quality threshold",
                 status="text_ok",
                 characters=62,
             ),
         ) as text_provider, \
-            patch("pagewise_pdf_extractor.api.MarkerOCRExtractor.extract_page") as marker_provider:
+            patch("pagewise_extract.api.MarkerOCRExtractor.extract_page") as marker_provider:
             result = self.run_with_patches(pages=2)
 
         self.assertIsInstance(result, ExtractionResult)
@@ -79,10 +74,10 @@ class PackageApiTests(unittest.TestCase):
             metadata={"source": "test"},
         )
 
-        with patch("pagewise_pdf_extractor.api.validate_environment", return_value=clean_report()), \
-            patch("pagewise_pdf_extractor.api.get_total_pages", return_value=1), \
+        with patch("pagewise_extract.api.validate_environment", return_value=clean_report()), \
+            patch("pagewise_extract.api.get_total_pages", return_value=1), \
             patch(
-                "pagewise_pdf_extractor.api.PyMuPDFTextExtractor.extract_page",
+                "pagewise_extract.api.PyMuPDFTextExtractor.extract_page",
                 return_value=ProviderResult(
                     text="embedded text with enough characters to pass the quality threshold",
                     status="text_ok",
@@ -108,20 +103,20 @@ class PackageApiTests(unittest.TestCase):
             raise RuntimeError("marker failed")
 
         with patch(
-            "pagewise_pdf_extractor.api.PyMuPDFTextExtractor.extract_page",
+            "pagewise_extract.api.PyMuPDFTextExtractor.extract_page",
             return_value=ProviderResult(text="", status="text_empty", characters=0),
         ), patch(
-            "pagewise_pdf_extractor.api.MarkerOCRExtractor.extract_page",
+            "pagewise_extract.api.MarkerOCRExtractor.extract_page",
             side_effect=marker_fail,
         ), patch(
-            "pagewise_pdf_extractor.api.OllamaVisionExtractor.extract_page",
+            "pagewise_extract.api.OllamaVisionExtractor.extract_page",
             return_value=ProviderResult(
                 text="fallback text from ollama with enough useful characters",
                 status="ollama_ok",
                 characters=54,
             ),
         ):
-            result = self.run_with_patches()
+            result = self.run_with_patches(config=ExtractionConfig(fallback_enabled=True))
 
         self.assertEqual(result.status, "ok")
         self.assertEqual(result.pages[0].status, "fallback_ok")
@@ -131,10 +126,10 @@ class PackageApiTests(unittest.TestCase):
 
     def test_forced_fallback_skips_text_and_marker(self):
         config = ExtractionConfig(force_fallback=True)
-        with patch("pagewise_pdf_extractor.api.PyMuPDFTextExtractor.extract_page") as text_provider, \
-            patch("pagewise_pdf_extractor.api.MarkerOCRExtractor.extract_page") as marker_provider, \
+        with patch("pagewise_extract.api.PyMuPDFTextExtractor.extract_page") as text_provider, \
+            patch("pagewise_extract.api.MarkerOCRExtractor.extract_page") as marker_provider, \
             patch(
-                "pagewise_pdf_extractor.api.OllamaVisionExtractor.extract_page",
+                "pagewise_extract.api.OllamaVisionExtractor.extract_page",
                 return_value=ProviderResult(text="forced fallback text with enough chars", status="ollama_ok", characters=38),
             ):
             result = self.run_with_patches(config=config)
@@ -151,10 +146,10 @@ class PackageApiTests(unittest.TestCase):
             return ProviderResult(text="ocr text with enough characters", status="marker_ok", characters=31)
 
         with patch(
-            "pagewise_pdf_extractor.api.PyMuPDFTextExtractor.extract_page",
+            "pagewise_extract.api.PyMuPDFTextExtractor.extract_page",
             return_value=ProviderResult(text="", status="text_empty", characters=0),
         ), patch(
-            "pagewise_pdf_extractor.api.MarkerOCRExtractor.extract_page",
+            "pagewise_extract.api.MarkerOCRExtractor.extract_page",
             side_effect=marker_by_page,
         ):
             result = self.run_with_patches(config=ExtractionConfig(fallback_enabled=False), pages=3)
@@ -168,10 +163,10 @@ class PackageApiTests(unittest.TestCase):
         other_pdf.parent.mkdir()
         other_pdf.write_bytes(b"%PDF other")
 
-        with patch("pagewise_pdf_extractor.api.validate_environment", return_value=clean_report()), \
-            patch("pagewise_pdf_extractor.api.get_total_pages", return_value=1), \
+        with patch("pagewise_extract.api.validate_environment", return_value=clean_report()), \
+            patch("pagewise_extract.api.get_total_pages", return_value=1), \
             patch(
-                "pagewise_pdf_extractor.api.PyMuPDFTextExtractor.extract_page",
+                "pagewise_extract.api.PyMuPDFTextExtractor.extract_page",
                 return_value=ProviderResult(text="embedded text with enough characters", status="text_ok", characters=37),
             ):
             first = process_pdf(self.pdf_path, self.output_root, run_id="a")
@@ -188,9 +183,9 @@ class PackageApiTests(unittest.TestCase):
             seen_pages.append(page_number)
             return ProviderResult(text=f"embedded page {page_number} with enough characters", status="text_ok", characters=42)
 
-        with patch("pagewise_pdf_extractor.api.validate_environment", return_value=clean_report()), \
-            patch("pagewise_pdf_extractor.api.get_total_pages", return_value=2), \
-            patch("pagewise_pdf_extractor.api.PyMuPDFTextExtractor.extract_page", side_effect=text_page):
+        with patch("pagewise_extract.api.validate_environment", return_value=clean_report()), \
+            patch("pagewise_extract.api.get_total_pages", return_value=2), \
+            patch("pagewise_extract.api.PyMuPDFTextExtractor.extract_page", side_effect=text_page):
             first = process_pdf(self.pdf_path, self.output_root, run_id="resume")
             second = process_pdf(self.pdf_path, self.output_root, run_id="resume")
 
@@ -199,9 +194,9 @@ class PackageApiTests(unittest.TestCase):
         self.assertEqual(second.pages[0].page_number, 1)
 
     def test_same_output_directory_lock_fails_fast(self):
-        with patch("pagewise_pdf_extractor.api.validate_environment", return_value=clean_report()), \
-            patch("pagewise_pdf_extractor.api.get_total_pages", return_value=1), \
-            patch("pagewise_pdf_extractor.api.compute_sha256", return_value="abc"):
+        with patch("pagewise_extract.api.validate_environment", return_value=clean_report()), \
+            patch("pagewise_extract.api.get_total_pages", return_value=1), \
+            patch("pagewise_extract.api.compute_sha256", return_value="abc"):
             output_dir = self.output_root.resolve() / "abc"
             output_dir.mkdir(parents=True)
             (output_dir / ".pagewise-extractor.lock").write_text("locked", encoding="utf-8")
@@ -226,50 +221,46 @@ class PackageApiTests(unittest.TestCase):
         self.assertEqual(artifacts[1].text, "Chart caption")
         self.assertEqual(artifacts[1].metadata["target"], "images/chart.png")
 
-    def test_validate_environment_reports_forced_fallback_missing_tools_as_fatal(self):
-        with patch("pagewise_pdf_extractor.providers.pymupdf_text.PyMuPDFTextExtractor.validate", return_value=ProviderCapability("pymupdf", True)), \
-            patch("pagewise_pdf_extractor.providers.marker_ocr.shutil.which", return_value="marker_single"), \
-            patch("pagewise_pdf_extractor.providers.ollama_vision.shutil.which", return_value=None):
+    def test_validate_environment_reports_forced_fallback_missing_pillow(self):
+        with patch.dict(sys.modules, {"PIL": None}):
             report = validate_environment(ExtractionConfig(force_fallback=True))
 
         self.assertTrue(report.has_fatal_errors)
-        self.assertIn("ollama", report.missing_binaries)
-        self.assertIn("pdftoppm", report.missing_binaries)
+        self.assertIn("Pillow", report.missing_python_packages)
+        self.assertFalse(report.missing_binaries)
 
     def test_missing_marker_fails_fast_when_ocr_is_required(self):
-        def fake_which(command):
-            return None if command == "marker_single" else "tool"
-
-        with patch("pagewise_pdf_extractor.providers.pymupdf_text.PyMuPDFTextExtractor.validate", return_value=ProviderCapability("pymupdf", True)), \
-            patch("pagewise_pdf_extractor.providers.marker_ocr.shutil.which", side_effect=fake_which):
-            report = validate_environment(ExtractionConfig(force_ocr=True))
-
+        report = validate_environment(ExtractionConfig(force_ocr=True))
         self.assertTrue(report.has_fatal_errors)
-        self.assertIn("marker_single", report.missing_binaries)
+        self.assertFalse(report.providers["marker"].available)
 
 
 class RealPyMuPDFProviderTests(unittest.TestCase):
     def test_text_native_pdf_extraction_through_pymupdf(self):
         try:
-            import fitz  # type: ignore
+            import pymupdf
         except Exception:
             self.skipTest("PyMuPDF is not installed")
 
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             pdf_path = root / "native.pdf"
-            doc = fitz.open()
-            page = doc.new_page()
-            page.insert_text((72, 72), "This is embedded text from a text native PDF page.")
-            doc.save(str(pdf_path))
-            doc.close()
+            with pymupdf.open() as doc:
+                page = doc.new_page()
+                page.insert_text((72, 72), "This is embedded text from a text native PDF page.")
+                page.draw_rect((70, 90, 260, 150))
+                doc.save(str(pdf_path))
 
-            from pagewise_pdf_extractor.providers.pymupdf_text import PyMuPDFTextExtractor
+            from pagewise_extract.providers.pymupdf_text import PyMuPDFTextExtractor
 
             result = PyMuPDFTextExtractor().extract_page(pdf_path, 1, 1, ExtractionConfig(min_text_chars=10))
+            persisted = process_pdf(pdf_path, root / "out", config=ExtractionConfig(ocr_provider=None, min_text_chars=10))
 
         self.assertEqual(result.status, "text_ok")
         self.assertIn("embedded text", result.text)
+        self.assertEqual(persisted.status, "ok")
+        self.assertEqual(persisted.pages[0].attempts[0].version, pymupdf.VersionBind)
+        self.assertIn("drawing", {artifact.kind for artifact in persisted.pages[0].layout_artifacts})
 
 
 if __name__ == "__main__":

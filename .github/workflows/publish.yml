@@ -1,37 +1,216 @@
 name: publish
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag
+        required: true
+        default: v1.0.0
+      reviewed_commit:
+        description: Full SHA of the independently reviewed commit
+        required: true
+      reviewed_tree:
+        description: Full tree SHA approved for release
+        required: true
+      publish:
+        description: Publish the approved dry-run artifacts
+        type: boolean
+        default: false
+      dry_run_id:
+        description: Successful dry-run workflow ID (required to publish)
+      manifest_sha256:
+        description: Approved SHA-256 of the dry-run manifest (required to publish)
 
-permissions:
-  contents: read
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: pagewise-stable-release
+  cancel-in-progress: false
+
+env:
+  RELEASE_VERSION: 1.0.0
+  CORE_IMAGE: ghcr.io/ebmurha/pagewise-extract:1.0.0
+  OCR_IMAGE: ghcr.io/ebmurha/pagewise-extract:1.0.0-ocr
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:2549d88efbca87517ad102cbd43e741624b5ecd04cb86fa17798774f5a80844c
 
 jobs:
-  pypi:
+  verify:
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: read
+      actions: read
     steps:
+      - name: Require the release repository and main ref
+        if: github.repository != 'ebmurha/pagewise-extractor' || github.ref != 'refs/heads/main'
+        run: exit 1
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Confirm tag points to main
-        run: |
-          git fetch origin main
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+      - name: Check tagged source
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          REVIEWED_COMMIT: ${{ inputs.reviewed_commit }}
+          REVIEWED_TREE: ${{ inputs.reviewed_tree }}
+        run: |
+          python .github/scripts/verify-release.py source \
+            --ref="$GITHUB_REF" --tag="$RELEASE_TAG" --commit="$REVIEWED_COMMIT" --tree="$REVIEWED_TREE"
+      - name: Build and verify distributions
+        if: ${{ !inputs.publish }}
+        run: |
+          python -m pip install build twine 'readme-renderer[md]'
+          python -m build --outdir release/dist
+          python -m twine check --strict release/dist/*
+          python .github/scripts/verify-release.py dist release/dist
+      - name: Build both images from the verified wheel
+        if: ${{ !inputs.publish }}
+        run: |
+          wheel="release/dist/pagewise_extract-$RELEASE_VERSION-py3-none-any.whl"
+          pip_version="$(sed -n 's/^ARG PIP_VERSION=//p' Dockerfile)"
+          test -n "$pip_version"
+          python -m pip download --only-binary=:all: --dest wheelhouse "${wheel}[ocr]" "pip==$pip_version"
+          cmp "$wheel" "wheelhouse/$(basename "$wheel")"
+          mkdir -p release/images release/security
+          for target in core ocr; do
+            image="$CORE_IMAGE"
+            if [ "$target" = ocr ]; then image="$OCR_IMAGE"; fi
+            docker build --platform linux/amd64 --network none --target "$target" \
+              --build-arg "PAGEWISE_VERSION=$RELEASE_VERSION" --build-arg "PAGEWISE_REVISION=$GITHUB_SHA" \
+              --build-arg PIP_NO_INDEX=1 --tag "$image" .
+            docker run --rm --network none "$image" inspect --format json
+            docker image inspect --format '{{json .}}' "$image" > "release/security/$target-image.json"
+            docker run --rm --network none --entrypoint python "$image" -m pip list --format=json \
+              > "release/security/$target-python.json"
+            docker save --output "$RUNNER_TEMP/pagewise-$target.tar" "$image"
+          done
+      - name: Scan and save the exact release images
+        if: ${{ !inputs.publish }}
+        run: |
+          cache="$RUNNER_TEMP/pagewise-trivy-cache"
+          mkdir -p "$cache"
+          docker pull --platform linux/amd64 "$TRIVY_IMAGE"
+          docker run --rm --mount "type=bind,source=$cache,target=/cache" "$TRIVY_IMAGE" \
+            --cache-dir /cache image --download-db-only
+          docker run --rm --network none --mount "type=bind,source=$cache,target=/cache,readonly" "$TRIVY_IMAGE" \
+            --cache-dir /cache --version > release/security/scanner.txt
+          for target in core ocr; do
+            archive="$RUNNER_TEMP/pagewise-$target.tar"
+            report="release/security/$target-trivy.json"
+            docker run --rm --network none --mount "type=bind,source=$cache,target=/cache" \
+              --mount "type=bind,source=$archive,target=/image.tar,readonly" "$TRIVY_IMAGE" \
+              --cache-dir /cache image --input /image.tar --platform linux/amd64 \
+              --skip-db-update --skip-java-db-update --skip-check-update --skip-version-check \
+              --scanners vuln,secret,license --list-all-pkgs --format json > "$report"
+            jq -e --slurpfile image "release/security/$target-image.json" '
+              .Metadata.OS.Family == "debian"
+              and .Metadata.DiffIDs == $image[0].RootFS.Layers
+              and (.Results | type == "array" and length > 0)
+              and all(.Results[]; ((.Secrets // []) | length) == 0)' "$report"
+            gzip -n -c "$archive" > "release/images/$target.tar.gz"
+          done
+      - name: Record dry-run artifact hashes
+        if: ${{ !inputs.publish }}
+        run: |
+          python .github/scripts/verify-release.py manifest release > release/SHA256SUMS
+          sha256sum release/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.publish }}
+        with:
+          name: verified-release
+          path: release/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Check the approved dry run
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.dry_run_id }}
+          APPROVED_SHA: ${{ inputs.manifest_sha256 }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$APPROVED_SHA" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" \
+            | jq -e --arg sha "$GITHUB_SHA" '
+              .event == "workflow_dispatch" and .head_branch == "main" and .head_sha == $sha
+              and .conclusion == "success" and .path == ".github/workflows/publish.yml"'
+      - uses: actions/download-artifact@v4
+        if: inputs.publish
+        with:
+          run-id: ${{ inputs.dry_run_id }}
+          github-token: ${{ github.token }}
+          name: verified-release
+          path: release/
+      - name: Verify exact approved artifacts
+        if: inputs.publish
+        env:
+          APPROVED_SHA: ${{ inputs.manifest_sha256 }}
+        run: |
+          python .github/scripts/verify-release.py dist release/dist
+          printf '%s  release/SHA256SUMS\n' "$APPROVED_SHA" | sha256sum --strict --check
+          python .github/scripts/verify-release.py manifest release | cmp release/SHA256SUMS -
+          [[ "$(find release -type f | wc -l)" == 12 ]]
 
-      - run: python -m pip install --upgrade build twine pkginfo packaging setuptools wheel
-
-      - run: python -m build
-
-      - run: python -m twine check dist/*
-
+  pypi:
+    needs: verify
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.dry_run_id }}
+          github-token: ${{ github.token }}
+          name: verified-release
+          path: release/
+      - name: Recheck the approved artifact after download
+        env:
+          APPROVED_SHA: ${{ inputs.manifest_sha256 }}
+        working-directory: release
+        run: |
+          printf '%s  SHA256SUMS\n' "$APPROVED_SHA" | sha256sum --strict --check
+          sha256sum --strict --check SHA256SUMS
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
+          packages-dir: release/dist/
+
+  ghcr:
+    needs: verify
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    environment: ghcr
+    permissions:
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.dry_run_id }}
+          github-token: ${{ github.token }}
+          name: verified-release
+          path: release/
+      - name: Recheck the approved artifact after download
+        env:
+          APPROVED_SHA: ${{ inputs.manifest_sha256 }}
+        working-directory: release
+        run: |
+          printf '%s  SHA256SUMS\n' "$APPROVED_SHA" | sha256sum --strict --check
+          sha256sum --strict --check SHA256SUMS
+      - name: Publish the verified images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker load --input release/images/core.tar.gz
+          docker load --input release/images/ocr.tar.gz
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$CORE_IMAGE"
+          docker push "$OCR_IMAGE"

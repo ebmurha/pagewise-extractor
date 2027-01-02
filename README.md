@@ -1,165 +1,130 @@
-# pagewise-pdf-extractor
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
+    <img src="https://img.shields.io/badge/Pagewise-Extract-0F766E?style=for-the-badge" width="380" alt="Pagewise Extract">
+  </picture>
+</h1>
 
-Page-wise PDF to Markdown extraction with text extraction, OCR, LLM fallback, and progress metadata.
+<p align="center">Extract PDF text, run local OCR, or analyze document layout with a Python API and CLI. Trace each result to its source and physical pages.</p>
 
-`pagewise-pdf-extractor` is a Python package and CLI for converting PDFs into deterministic page-level Markdown files. It routes each page through embedded-text extraction, scanned-page OCR, and optional vision-model fallback, then returns structured results for RAG and document-processing pipelines.
+<p align="center">
+  <a href="https://github.com/ebmurha/pagewise-extractor/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ebmurha/pagewise-extractor/ci.yml?branch=main&amp;style=flat-square" alt="CI on main"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.11%2B-0F766E?style=flat-square&amp;logo=python&amp;logoColor=white" alt="Python 3.11 and newer"></a>
+  <a href="https://github.com/ebmurha/pagewise-extractor/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0F766E?style=flat-square" alt="Apache 2.0 license"></a>
+  <a href="https://github.com/ebmurha/pagewise-extractor"><img src="https://img.shields.io/github/stars/ebmurha/pagewise-extractor?style=flat-square&amp;label=GitHub%20stars" alt="GitHub stars"></a>
+  <a href="https://pypi.org/project/pagewise-pdf-extractor/0.3.0/"><img src="https://img.shields.io/badge/legacy%20PyPI-0.3.0-0F766E?style=flat-square" alt="Legacy PyPI release 0.3.0"></a>
+  <a href="https://pepy.tech/projects/pagewise-pdf-extractor" title="Legacy pagewise-pdf-extractor download statistics">Legacy <img src="https://static.pepy.tech/badge/pagewise-pdf-extractor" alt="PyPI downloads for the legacy pagewise-pdf-extractor distribution"></a>
+  <a href="https://github.com/ebmurha/pagewise-extractor/commits/main/"><img src="https://img.shields.io/github/last-commit/ebmurha/pagewise-extractor/main?style=flat-square" alt="Latest commit on main"></a>
+</p>
 
-## What It Does
+<p align="center">
+  <a href="https://github.com/ebmurha/pagewise-extractor/blob/main/docs/PACKAGING.md"><img src="https://img.shields.io/badge/Docs-0F766E?style=for-the-badge&amp;logo=readthedocs&amp;logoColor=white" alt="Docs"></a>
+  &middot; <a href="mailto:admin@riseos.work"><img src="https://img.shields.io/badge/%E2%9C%89%20Contact-0F766E?style=for-the-badge" alt="Contact"></a>
+  &middot; <a href="https://github.com/ebmurha/pagewise-extractor/issues"><img src="https://img.shields.io/badge/Report%20issue-0F766E?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Report issue"></a>
+</p>
 
-- Extracts text-native PDF pages with PyMuPDF.
-- Extracts scanned/image pages with Marker.
-- Rejects corrupt or structurally unreliable embedded text before provider routing.
-- Detects and splits two-up scanned pages before OCR.
-- Falls back to Ollama vision OCR when configured OCR fails.
-- Writes one UTF-8 Markdown file per page.
-- Writes atomic `progress.json` with provider attempts, status, config hash, source hash, and page metadata.
-- Exposes a library API for applications and a CLI for operators.
-- Keeps local processing as the default; remote services are only used if explicitly configured.
+[&#9889; Quick start](#quick-start) &middot; [&#129520; Features](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/FEATURES.md) &middot; [&#129517; How it works](#how-it-works) &middot; [&#128269; Local OCR](#local-ocr) &middot; [&#9881; Configuration](#configuration) &middot; [&#8599; Migration](#migration)
 
-## Status
+## Why Pagewise Extract?
 
-`v0.3.0` is the current documented release. The public API is intended for early downstream use by applications that need page-wise PDF extraction, but the project is still pre-`1.0`.
+- **Quality-aware routing:** Use reliable embedded PDF text; selectively OCR held pages when enabled instead of blindly accepting extraction.
+- **Document or pagewise:** Keep physical source references without mandatory page files; export Markdown or images only when requested.
+- **Reusable preprocessing:** Prepare multi-region scans, crop and rotate images, and preserve source geometry for your own OCR engine.
+- **Recover without reprocessing:** Resume compatible PDF runs from verified checkpoints and retry only failed or unattempted pages.
+- **Consistent across tools:** Plug in compatible providers, normalize existing results, and consume a versioned JSON contract with explicit failure diagnostics.
+- **Small by default:** One direct runtime dependency for native PDF extraction. Add OCR, layout, preprocessing or other capabilities only as needed.
 
-## Install
+**Measured footprint:** ~115 kB wheel (dependencies separate) · 32 MB Small OCR model assets, prepared separately.
 
-From PyPI after publication:
+**Measured local CLI runs:** 0.15 s native PDF test · 7.16 s prepared OCR test (CPU containers, reference workloads; not latency guarantees).
 
-```powershell
-python -m pip install pagewise-pdf-extractor
+[Full features and performance](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/FEATURES.md) · [Application and AI-agent integration](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/INTEGRATION.md)
+
+## Quick start
+
+Use Python 3.11 or newer. Python 3.12 is recommended. From the root of this checkout, install Pagewise in your environment. Place a text-bearing PDF named `input.pdf` in the working directory.
+
+```sh
+python -m pip install .
+pagewise-extract extract input.pdf
 ```
 
-Pinned Git dependency:
+For a published 1.0.0 installation, use `python -m pip install pagewise-extract==1.0.0` in place of the checkout install. The command prints document text. Request JSON for source identity, physical page references, status, and provider attempts. Add `--pagewise` for grouped page text.
 
-```txt
-pagewise-pdf-extractor @ git+https://github.com/ebmurha/pagewise-pdf-extractor.git@v0.3.0
+```sh
+pagewise-extract extract input.pdf --format json --pagewise
 ```
 
-Local development:
-
-```powershell
-python -m pip install -e D:\Developer\Projects\pagewise-pdf-extractor
-```
-
-Runtime dependencies are declared in `pyproject.toml`. OCR providers also require local binaries:
-
-- `marker_single` for Marker OCR
-- `ollama` for Ollama fallback
-- `pdftoppm` for rendering pages passed to Ollama
-
-Check the local environment:
-
-```powershell
-pagewise-pdf-extractor --validate-environment
-```
-
-## Quickstart
-
-CLI:
-
-```powershell
-pagewise-pdf-extractor document.pdf --output-root output
-```
-
-Python:
+The Python API accepts a path, bytes, or a seekable binary stream.
 
 ```python
-from pathlib import Path
+from pagewise_extract import ExtractOptions, extract
 
-from pagewise_pdf_extractor import ExtractionConfig, process_pdf, validate_environment
-
-config = ExtractionConfig(
-    text_provider="pymupdf",
-    ocr_provider="marker",
-    fallback_provider="ollama",
-    fallback_enabled=True,
-    ollama_model="deepseek-ocr",
-)
-
-report = validate_environment(config)
-if report.has_fatal_errors:
-    raise RuntimeError(report.summary)
-
-result = process_pdf(
-    input_pdf=Path("document.pdf"),
-    output_root=Path("output"),
-    config=config,
-)
+result = extract("input.pdf", options=ExtractOptions(pagewise=True))
+print(result.text)
+print(result.to_dict()["page_refs"])
 ```
 
-Public import contract:
+Use `extract` for an in-memory result. Add `--export-dir output --export-markdown --export-pages` to write Markdown explicitly. Use `process` for a durable run with one file per physical page, a checkpoint, and selective recovery. [API and output formats](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/API.md)
 
-```python
-from pagewise_pdf_extractor import (
-    ExtractionConfig,
-    ExtractionResult,
-    process_pdf,
-    validate_environment,
-)
+## Capabilities
+
+| Task | Input | Provider | Install from checkout |
+| --- | --- | --- | --- |
+| Read embedded text | PDF | PDFium | `.` |
+| Read a scan | PDF, single-frame JPEG or PNG | RapidOCR on CPU | `.[ocr]` |
+| Prepare ordered raster regions | PDF page or image | PDFium, Pillow, NumPy | `.[preprocessing]` |
+| Collect original embedded JPEGs | PDF | PDFium | `.` |
+| Decode images, render pages, or crop | PDF | PDFium and Pillow | `.[images]` |
+| Extract structured layout and tables | PDF | Docling on CPU | `.[docling]` with prepared assets |
+| Use a caller-managed provider | PDF | PyMuPDF, Marker, or Ollama | See the setup guide |
+
+For image collection alone, run `pagewise-extract images input.pdf`. For Docling’s CPU install, independent providers, and existing Marker or Ollama environments, follow the [packaging and provider guide](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/PACKAGING.md).
+
+## How it works
+
+<picture>
+  <source media="(min-width: 0px)" srcset="docs/assets/extraction-routing.svg">
+  <img src="https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/docs/assets/extraction-routing.svg" width="520" alt="Extraction routes from PDFium text, RapidOCR for images and held PDF pages, or a selected layout provider to a document result.">
+</picture>
+
+PDFium checks embedded PDF text and sends held pages to RapidOCR when OCR is enabled. Single-frame JPEG and PNG inputs require OCR. Layout extraction can use Docling or an explicitly selected compatible provider. The document result records source provenance and physical page references. Page grouping and Markdown export are opt-in.
+
+## Local OCR
+
+From the checkout, install the extra and explicitly prepare the default PP-OCRv6 Small assets. The model files total about 32 MB separately from the Python runtime.
+
+```sh
+python -m pip install ".[ocr]"
+pagewise-extract models prepare --language en
+pagewise-extract extract scan.pdf --ocr auto --language en --format json
 ```
 
-## Output
+`--ocr auto` uses embedded text when it passes the quality checks and attempts OCR for held pages. Use `--ocr always` for a known scan. The same route accepts `scan.png` or `scan.jpg`. Use matching `--model-cache` settings across preparation and extraction.
 
-Default layout:
+## Configuration
 
-```text
-output/
-  <input_sha256>/
-    page_0001.md
-    page_0002.md
-    progress.json
+`pagewise-extract setup` offers a terminal checklist and previews the package-manager commands. An equivalent noninteractive preview from a checkout is:
+
+```sh
+pagewise-extract setup --plan --source . --features ocr --route ocr --language en
 ```
 
-Successful page:
+Setup can write a new JSON profile with explicit confirmation. `inspect --format json` shows effective settings without opening a document. Explicit flags override the selected profile, which overrides built-in defaults. `doctor` lists known providers, and adding `--ocr auto --language en` checks the selected runtime and prepared cache. Add `--source-type image/png` or another MIME type to check the route for that input. For example, `doctor --source-type image/png --ocr never` reports `unsupported_capability`, just as extraction does for that setting. [Configuration guide](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/CONFIGURATION.md)
 
-```markdown
-# Page N
+Native extraction and prepared RapidOCR run locally. Installation and explicit model preparation can use the network. Ollama vision requires explicit selection and a caller-managed local-only server. OCR quality depends on the source. Held pages retain their physical page numbers and diagnostic reasons. In JSON mode, the CLI returns one result or error object, with exit status 3 for unresolved or partial extraction. [Environment and troubleshooting](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/ENVIRONMENT.md)
 
-<provider markdown content>
-```
+## Packaging and extensions
 
-Failed page:
+Use pip or uv for a Python project, or pipx for an isolated CLI. The repository also supports building local CPU containers from the same wheel. Compatible adapters can register a Python entry point and be selected explicitly. [Installation options](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/PACKAGING.md) · [Provider API](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/API.md#providers) · [AI-agent documentation index](https://raw.githubusercontent.com/ebmurha/pagewise-extractor/main/llms.txt)
 
-```markdown
-# Page N
+## Migration
 
-OCR FAILED
+The published [pagewise-pdf-extractor 0.3.0](https://pypi.org/project/pagewise-pdf-extractor/0.3.0/) retains its original command and import. Use the [v0.3.0 documentation](https://github.com/ebmurha/pagewise-extractor/tree/v0.3.0) for that release. Version 1.0 uses `pagewise-extract` and `pagewise_extract`. [Upgrade and rollback guide](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/RELEASE.md#upgrade-and-rollback) [Legacy distribution download statistics](https://pepy.tech/projects/pagewise-pdf-extractor)
 
-Error: <error_message>
-```
+## Contributing
 
-## Provider Routing
+Created and maintained by [@ebmurha](https://github.com/ebmurha). Contributions, provider integrations, and research collaborations are welcome. See the [contribution guide](https://github.com/ebmurha/pagewise-extractor/blob/main/CONTRIBUTING.md) and [issues](https://github.com/ebmurha/pagewise-extractor/issues). Send collaboration inquiries to [admin@riseos.work](mailto:admin@riseos.work). Use [SECURITY.md](https://github.com/ebmurha/pagewise-extractor/blob/main/SECURITY.md) for private reports and `CITATION.cff` to cite the software.
 
-Default page-level routing:
-
-1. Try embedded text extraction with PyMuPDF.
-2. Validate embedded text for corrupt glyphs, abnormal spacing, and table-heavy visual layout.
-3. Accept embedded text when it meets configured length and structural quality thresholds.
-4. Render Marker input at 350 DPI and split confidently detected two-up pages into logical pages.
-5. Use Marker OCR when embedded text is absent, low quality, or `force_ocr=True`.
-6. Use Ollama fallback when Marker fails or returns unusable output and fallback is enabled.
-7. Write failure Markdown if all configured providers fail.
-
-## Documentation
-
-- [API reference](docs/API.md)
-- [Configuration reference](docs/CONFIGURATION.md)
-- [Environment and provider setup](docs/ENVIRONMENT.md)
-- [Integration guide](docs/INTEGRATION.md)
-- [Packaging and naming guide](docs/PACKAGING.md)
-- [Releases and versioning](docs/RELEASE.md)
-- [Changelog](CHANGELOG.md)
-- [Release notes](docs/releases/v0.3.0.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security](SECURITY.md)
-
-## Tests
-
-```powershell
-python -m unittest discover -s tests -p "test_*.py"
-python -c "from pagewise_pdf_extractor import ExtractionConfig, process_pdf, validate_environment; print('ok')"
-pagewise-pdf-extractor --help
-```
-
-## Future Goals
-
-Future work to preserve the public API, keep provider behavior explicit, and add new providers or extraction quality improvements behind documented configuration.
+Pagewise Extract is available under [Apache 2.0](https://github.com/ebmurha/pagewise-extractor/blob/main/LICENSE). Optional providers and model files carry their own terms.

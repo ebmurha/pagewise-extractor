@@ -1,46 +1,15 @@
-# Contributing
+# Contributing to Pagewise Extract
 
-Thanks for helping maintain `pagewise-pdf-extractor`.
+Open a [GitHub issue](https://github.com/ebmurha/pagewise-extractor/issues) for reproducible bugs or feature requests. Include the version, platform, selected capability and a small synthetic input. Use the [security reporting route](SECURITY.md) for vulnerabilities.
 
-## Development Setup
-
-```powershell
+```sh
 python -m pip install -e .
+python -m unittest discover -s tests
+pagewise-extract --help
 ```
 
-Validate the package:
+Use an isolated environment for optional dependencies and synthetic fixtures for extraction tests. For package or CLI changes, also test the [installed wheel](docs/PACKAGING.md) outside the checkout.
 
-```powershell
-python -m unittest discover -s tests -p "test_*.py"
-python -c "from pagewise_pdf_extractor import ExtractionConfig, process_pdf, validate_environment; print('ok')"
-pagewise-pdf-extractor --help
-```
+Code lives in `src/pagewise_extract/` and tests in `tests/`. Use the [provider contract](docs/API.md) to contribute a compatible adapter or publish it independently. Keep applicable upstream attribution and terms for contributions of third-party code, assets or models.
 
-Provider-specific checks:
-
-```powershell
-pagewise-pdf-extractor --validate-environment
-pagewise-pdf-extractor --validate-environment --force-ocr
-pagewise-pdf-extractor --validate-environment --force-fallback
-```
-
-## Code Organization
-
-- `src/pagewise_pdf_extractor/`: package code
-- `src/pagewise_pdf_extractor/providers/`: extraction providers
-- `tests/`: unit tests
-- `docs/`: developer and integration documentation
-
-Do not add new root-level executable scripts for extraction paths. Add provider behavior behind the package API and document the configuration.
-
-## Pull Request Expectations
-
-- Keep public API changes intentional and documented.
-- Add or update tests for behavior changes.
-- Update `README.md`, `docs/`, and `CHANGELOG.md` when user-facing behavior changes.
-- Avoid logging full document content.
-- Keep provider dependencies explicit and discoverable through `validate_environment()`.
-
-## Release Changes
-
-Follow [docs/RELEASE.md](docs/RELEASE.md). Consumers should pin immutable tags, not `main`.
+For collaboration, provider integrations or research inquiries, contact [admin@riseos.work](mailto:admin@riseos.work).

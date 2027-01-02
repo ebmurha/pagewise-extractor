@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use Pagewise Extract in research, please cite this software."
+type: software
+title: Pagewise Extract
+version: 1.0.0
+authors:
+  - alias: ebmurha
+    website: https://github.com/ebmurha
+repository-code: https://github.com/ebmurha/pagewise-extractor
+license: Apache-2.0
