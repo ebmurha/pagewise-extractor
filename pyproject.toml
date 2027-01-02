@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pagewise-extract"
-version = "1.0.0.dev21"
+version = "1.0.0"
 description = "Document text extraction with native PDF support and pluggable providers."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,7 +19,7 @@ keywords = [
   "document-extraction",
 ]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
@@ -34,15 +34,30 @@ dependencies = ["pypdfium2==5.16.1"]
 docling = [
   "docling-slim[format-pdf,convert-core,models-local]==2.159.2",
   "opencv-python-headless>=4.6.0.66,<6",
+  "filelock>=4.3.0; python_version >= '3.11'",
+  "transformers>=5.25.0; python_version >= '3.11'",
+  "Pillow>=12.3.0; python_version < '3.11'",
+  "Pillow>=13.0.0; python_version >= '3.11'",
 ]
-images = ["Pillow>=10.4"]
-preprocessing = ["Pillow>=10.4", "numpy>=1.23.5,<3"]
-vision = ["Pillow>=10.4"]
+images = [
+  "Pillow>=12.3.0; python_version < '3.11'",
+  "Pillow>=13.0.0; python_version >= '3.11'",
+]
+preprocessing = [
+  "Pillow>=12.3.0; python_version < '3.11'",
+  "Pillow>=13.0.0; python_version >= '3.11'",
+  "numpy>=1.23.5,<3",
+]
+vision = [
+  "Pillow>=12.3.0; python_version < '3.11'",
+  "Pillow>=13.0.0; python_version >= '3.11'",
+]
 ocr = [
   "rapidocr==3.10.1",
   "onnxruntime==1.23.2; python_version < '3.11'",
   "onnxruntime==1.32.0; python_version >= '3.11'",
-  "Pillow>=10.4",
+  "Pillow>=12.3.0; python_version < '3.11'",
+  "Pillow>=13.0.0; python_version >= '3.11'",
   "platformdirs>=4",
   "omegaconf>=2.3,<3",
 ]

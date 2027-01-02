@@ -28,14 +28,14 @@
 
 ## Quick start
 
-Use Python 3.10 or newer. Install the development build from the root of this checkout in your environment. Place a text-bearing PDF named `input.pdf` in the working directory.
+Use Python 3.10 or newer. From the root of this checkout, install Pagewise in your environment. Place a text-bearing PDF named `input.pdf` in the working directory.
 
 ```sh
 python -m pip install .
 pagewise-extract extract input.pdf
 ```
 
-The command prints document text. Request JSON for source identity, physical page references, status, and provider attempts. Add `--pagewise` for grouped page text.
+For a published 1.0.0 installation, use `python -m pip install pagewise-extract==1.0.0` in place of the checkout install. The command prints document text. Request JSON for source identity, physical page references, status, and provider attempts. Add `--pagewise` for grouped page text.
 
 ```sh
 pagewise-extract extract input.pdf --format json --pagewise
@@ -106,7 +106,7 @@ Use pip or uv for a Python project, or pipx for an isolated CLI. The repository 
 
 ## Migration
 
-The published [pagewise-pdf-extractor 0.3.0](https://pypi.org/project/pagewise-pdf-extractor/0.3.0/) retains its original command and import. Use the [v0.3.0 documentation](https://github.com/ebmurha/pagewise-extractor/tree/v0.3.0) for that release. The development distribution uses `pagewise-extract` and `pagewise_extract`. [Legacy distribution download statistics](https://pepy.tech/projects/pagewise-pdf-extractor)
+The published [pagewise-pdf-extractor 0.3.0](https://pypi.org/project/pagewise-pdf-extractor/0.3.0/) retains its original command and import. Use the [v0.3.0 documentation](https://github.com/ebmurha/pagewise-extractor/tree/v0.3.0) for that release. Version 1.0 uses `pagewise-extract` and `pagewise_extract`. [Upgrade and rollback guide](https://github.com/ebmurha/pagewise-extractor/blob/main/docs/RELEASE.md#upgrade-and-rollback) [Legacy distribution download statistics](https://pepy.tech/projects/pagewise-pdf-extractor)
 
 ## Contributing
 

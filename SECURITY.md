@@ -1,6 +1,6 @@
 # Security policy
 
-The published release is `pagewise-pdf-extractor` v0.3.0. This repository also builds the `pagewise-extract` development candidate.
+See the [release guide](docs/RELEASE.md) for the `pagewise-extract` 1.0 line and the separately published `pagewise-pdf-extractor` v0.3.0.
 
 Report a vulnerability privately to [admin@riseos.work](mailto:admin@riseos.work). Include the version, operating system, affected capability, and steps using a small synthetic input. Keep private documents, document text, credentials and private service origins out of the report and public issues.
 

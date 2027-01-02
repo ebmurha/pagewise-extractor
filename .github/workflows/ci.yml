@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, v1-upgrade]
   pull_request:
     branches: [main]
 
@@ -15,6 +15,8 @@ jobs:
             python: "3.10"
           - os: ubuntu-latest
             python: "3.11"
+          - os: ubuntu-latest
+            python: "3.12"
           - os: windows-latest
             python: "3.12"
     runs-on: ${{ matrix.os }}
@@ -34,6 +36,7 @@ jobs:
         env:
           PAGEWISE_TEST_INSTALLED: "1"
         run: |
+          python -m pip check
           pagewise-extract --help
           pagewise-extract doctor
           python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_document.py

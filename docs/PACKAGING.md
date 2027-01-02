@@ -1,6 +1,6 @@
 # Packaging
 
-The development distribution is `pagewise-extract` at `1.0.0.dev21`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
+The 1.0 distribution is `pagewise-extract` at `1.0.0`. It installs the `pagewise_extract` package and `pagewise-extract` console command. The base install depends only on PDFium.
 
 Build a local wheel from the repository root.
 
@@ -12,7 +12,7 @@ python -m build --wheel
 In an isolated environment outside the checkout, install the wheel and check the command. Replace the example wheel path with your local artifact path.
 
 ```sh
-python -m pip install path/to/pagewise_extract-1.0.0.dev21-py3-none-any.whl
+python -m pip install path/to/pagewise_extract-1.0.0-py3-none-any.whl
 pagewise-extract doctor
 ```
 
@@ -20,9 +20,9 @@ pagewise-extract doctor
 
 From the Pagewise checkout, use `python -m pip install .` in your Python environment or `pipx install .` for a standalone CLI. For a uv-managed project, use `uv add /path/to/pagewise-checkout` from that project. Replace the checkout path with a local candidate wheel if you prefer a built artifact. Append extras to the quoted path, for example `pipx install ".[ocr]"` from this checkout. When updating an existing environment, specify the extras you still want. For Docling, use the isolated CPU installation below.
 
-These commands use a local development source. The published legacy distribution uses the separate `pagewise-pdf-extractor` name. [Python package installation](https://packaging.python.org/en/latest/tutorials/installing-packages/) · [uv dependencies](https://docs.astral.sh/uv/concepts/projects/dependencies/) · [pipx examples](https://pipx.pypa.io/stable/reference/examples.html)
+These commands use a local checkout or wheel. The published legacy distribution uses the separate `pagewise-pdf-extractor` name. [Python package installation](https://packaging.python.org/en/latest/tutorials/installing-packages/) · [uv dependencies](https://docs.astral.sh/uv/concepts/projects/dependencies/) · [pipx examples](https://pipx.pypa.io/stable/reference/examples.html)
 
-Install `"path/to/pagewise_extract-1.0.0.dev21-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
+Install `"path/to/pagewise_extract-1.0.0-py3-none-any.whl[ocr]"` for local JPEG, PNG and PDF OCR. The extra selects CPU ONNX Runtime 1.23.2 on Python 3.10 and 1.32.0 on Python 3.11 and newer. Prepare the model separately with `pagewise-extract models prepare`.
 
 Install the `preprocessing` extra for raster preparation with Pillow and NumPy. Install both extras as `[ocr,preprocessing]` to combine raster preparation with Pagewise OCR.
 
@@ -46,7 +46,7 @@ Set `--ollama-timeout-seconds` for the per-page budget. Pagewise compares the in
 
 ### Docling CPU layout
 
-Install the optional `docling` extra with CPU PyTorch wheels. For example, use `uv pip install --torch-backend cpu "path/to/pagewise_extract-1.0.0.dev21-py3-none-any.whl[docling]"` in a dedicated environment.
+Install the optional `docling` extra with CPU PyTorch wheels. For example, use `uv pip install --torch-backend cpu "path/to/pagewise_extract-1.0.0-py3-none-any.whl[docling]"` in a dedicated environment.
 
 Prepare these files in a local directory and pass that directory as `provider_config.artifacts_path`. Pagewise verifies the files against the listed revisions before conversion.
 
@@ -83,8 +83,8 @@ Use the same local wheel to build the Linux CPU `core` and `ocr` targets. The co
 ```sh
 python -m build --wheel --outdir wheelhouse
 revision="$(git rev-parse HEAD)"
-docker build --target core --build-arg PAGEWISE_VERSION=1.0.0.dev21 --build-arg PAGEWISE_REVISION="$revision" -t pagewise-local:core .
-docker build --target ocr --build-arg PAGEWISE_VERSION=1.0.0.dev21 --build-arg PAGEWISE_REVISION="$revision" -t pagewise-local:ocr .
+docker build --target core --build-arg PAGEWISE_VERSION=1.0.0 --build-arg PAGEWISE_REVISION="$revision" -t pagewise-local:core .
+docker build --target ocr --build-arg PAGEWISE_VERSION=1.0.0 --build-arg PAGEWISE_REVISION="$revision" -t pagewise-local:ocr .
 ```
 
 Keep `wheelhouse/` limited to the candidate wheel and any explicitly prepared dependency wheels. The build context excludes the working tree and both images consume the same Pagewise wheel. With the base image and build frontend already available locally, prefetch the selected Linux Python 3.12 dependency wheels into `wheelhouse/` and add `--network none --build-arg PIP_NO_INDEX=1` for a package build without network access. Use `docker image ls pagewise-local` to inspect image sizes. These tags are local.

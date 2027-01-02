@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.0.0
+
+- Introduce the separate pagewise-extract distribution, pagewise_extract import and pagewise-extract CLI.
+- Extract document-first text with PDFium and opt into CPU OCR, image collection, layout, page grouping and Markdown export.
+- Offer durable page processing with verified checkpoints, selective recovery and caller-managed OCR or vision providers.
+- Add local setup previews, named extras, and optional Linux x86-64 core and OCR containers.
+
+See the [1.0.0 release notes](docs/releases/v1.0.0.md) for compatibility and migration.
+
 ## 1.0.0.dev21
 
 - Apply extraction route checks in `doctor` for the selected input and OCR mode.
