@@ -69,7 +69,9 @@ jobs:
         if: ${{ !inputs.publish }}
         run: |
           wheel="release/dist/pagewise_extract-$RELEASE_VERSION-py3-none-any.whl"
-          python -m pip download --only-binary=:all: --dest wheelhouse "${wheel}[ocr]"
+          pip_version="$(sed -n 's/^ARG PIP_VERSION=//p' Dockerfile)"
+          test -n "$pip_version"
+          python -m pip download --only-binary=:all: --dest wheelhouse "${wheel}[ocr]" "pip==$pip_version"
           cmp "$wheel" "wheelhouse/$(basename "$wheel")"
           for target in core ocr; do
             image="$CORE_IMAGE"
